@@ -36,6 +36,12 @@ function parseCookies(header: string | undefined): Record<string, string> {
 }
 
 export function getSessionIdFromRequest(req: Request): string | null {
+  // Mobile / API clients can send the session id as a Bearer token.
+  const auth = String(req.headers.authorization || '');
+  if (auth.toLowerCase().startsWith('bearer ')) {
+    const token = auth.slice(7).trim();
+    if (token) return token;
+  }
   const cookies = parseCookies(req.headers.cookie);
   return cookies[SESSION_COOKIE] || null;
 }

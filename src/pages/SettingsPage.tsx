@@ -16,7 +16,12 @@ import {
   apiDeleteHoliday,
   apiGetOffice,
   apiSaveOffice,
-  type ScheduleExceptionDto
+  apiListReminders,
+  apiCreateReminder,
+  apiDeleteReminder,
+  apiDismissReminder,
+  type ScheduleExceptionDto,
+  type ReminderDto
 } from '../api/client';
 import { PageHeader, Panel } from '../components/ui/Panel';
 import { Input } from '../components/ui/Input';
@@ -46,6 +51,16 @@ export default function SettingsPage() {
   const [officeLng, setOfficeLng] = useState('');
   const [officeRadius, setOfficeRadius] = useState('150');
   const [officeSaved, setOfficeSaved] = useState(false);
+  const [reminders, setReminders] = useState<ReminderDto[]>([]);
+  const [remTitle, setRemTitle] = useState('');
+  const [remBody, setRemBody] = useState('');
+  const [remWhen, setRemWhen] = useState('');
+
+  const loadReminders = () => {
+    apiListReminders()
+      .then((r) => setReminders(r.reminders))
+      .catch(() => setReminders([]));
+  };
 
   const load = () => {
     if (!isAdmin) return;
@@ -68,6 +83,7 @@ export default function SettingsPage() {
 
   useEffect(() => {
     load();
+    loadReminders();
   }, [isAdmin]);
 
   const createEmployee = async (e: React.FormEvent) => {
@@ -129,6 +145,119 @@ export default function SettingsPage() {
           />
           <Button type="submit">Update password</Button>
         </form>
+      </Panel>
+
+      <Panel>
+        <div id="reminders" />
+        <h2 className="text-sm font-semibold mb-2">Reminders</h2>
+        <p className="text-xs text-ink-muted mb-4">
+          When due, reminders appear in the website notification bell and as a phone notification on the mobile app.
+        </p>
+        <form
+          className="space-y-3"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            try {
+              const local = new Date(remWhen);
+              if (Number.isNaN(local.getTime())) {
+                toast('Pick a valid date and time', 'error');
+                return;
+              }
+              await apiCreateReminder({
+                title: remTitle.trim(),
+                body: remBody.trim(),
+                remindAt: local.toISOString()
+              });
+              toast('Reminder scheduled', 'success');
+              setRemTitle('');
+              setRemBody('');
+              setRemWhen('');
+              loadReminders();
+            } catch (err) {
+              toast(err instanceof Error ? err.message : 'Could not create reminder', 'error');
+            }
+          }}
+        >
+          <Input
+            label="Title"
+            value={remTitle}
+            onChange={(e) => setRemTitle(e.target.value)}
+            required
+            placeholder="Call client / Standup prep"
+          />
+          <Input
+            label="Notes (optional)"
+            value={remBody}
+            onChange={(e) => setRemBody(e.target.value)}
+            placeholder="Short details"
+          />
+          <label className="block text-xs font-semibold text-ink-muted">
+            Remind at
+            <input
+              type="datetime-local"
+              className="input mt-1.5"
+              value={remWhen}
+              onChange={(e) => setRemWhen(e.target.value)}
+              required
+            />
+          </label>
+          <Button type="submit" icon="notifications_active">
+            Create reminder
+          </Button>
+        </form>
+
+        <ul className="mt-5 space-y-2">
+          {reminders.length === 0 ? (
+            <li className="text-xs text-ink-faint">No upcoming reminders.</li>
+          ) : (
+            reminders.map((r) => {
+              const due = new Date(r.remindAt).getTime() <= Date.now();
+              return (
+                <li
+                  key={r.id}
+                  className="flex items-start justify-between gap-3 rounded-lg border border-border px-3 py-2"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-ink truncate">{r.title}</p>
+                    {r.body ? <p className="text-xs text-ink-muted truncate">{r.body}</p> : null}
+                    <p className="text-[11px] text-ink-faint mt-0.5">
+                      {new Date(r.remindAt).toLocaleString()}
+                      {due ? ' · due' : ''}
+                      {r.notifiedAt ? ' · notified' : ''}
+                    </p>
+                  </div>
+                  <div className="flex gap-1 shrink-0">
+                    {due && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={async () => {
+                          await apiDismissReminder(r.id);
+                          loadReminders();
+                        }}
+                      >
+                        Dismiss
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={async () => {
+                        await apiDeleteReminder(r.id);
+                        toast('Reminder removed', 'success');
+                        loadReminders();
+                      }}
+                    >
+                      Delete
+                    </Button>
+                  </div>
+                </li>
+              );
+            })
+          )}
+        </ul>
       </Panel>
 
       <Panel>

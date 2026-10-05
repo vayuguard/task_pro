@@ -6,6 +6,7 @@ import dotenv from 'dotenv';
 import { connectDb, DB_NAME } from './server/db.ts';
 import { seedDatabase } from './server/seed.ts';
 import { createApiRouter } from './server/routes.ts';
+import { fireDueReminders } from './server/reminders.ts';
 
 dotenv.config();
 
@@ -18,7 +19,7 @@ const distReady = fs.existsSync(path.join(dist, 'index.html'));
 const isProd = process.env.NODE_ENV === 'production' || distReady;
 
 async function start() {
-  const app = express();
+const app = express();
   app.use(express.json({ limit: '2mb' }));
 
   // Connect + seed dedicated database
@@ -58,6 +59,13 @@ async function start() {
     console.log(`[server] MongoDB database: ${DB_NAME}`);
     console.log(`[server] API: http://localhost:${PORT}/api/health`);
   });
+
+  // Deliver due reminders to mobile push even if nobody has the site open.
+  const reminderTick = () => {
+    void fireDueReminders().catch(() => {});
+  };
+  reminderTick();
+  setInterval(reminderTick, 60_000);
 
   server.on('error', (err: NodeJS.ErrnoException) => {
     if (err.code === 'EADDRINUSE') {

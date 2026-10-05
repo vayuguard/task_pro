@@ -28,7 +28,7 @@ export default function MfaPage() {
     <div className="min-h-screen flex items-center justify-center p-6">
       <div className="w-full max-w-md panel p-6">
         <img
-          src="/vayudesk-logo.jpg"
+          src="/vayudesk_logo.png"
           alt="VayuDesk"
           className="h-12 w-12 rounded-xl object-cover mb-4"
         />

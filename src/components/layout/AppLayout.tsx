@@ -60,24 +60,6 @@ export const AppLayout = memo(function AppLayout() {
     return () => window.removeEventListener('keydown', onKey);
   }, [setPaletteOpen]);
 
-  // Auto-logout employees at 6:00 PM IST.
-  useEffect(() => {
-    if (session?.role !== 'employee') return;
-    const check = () => {
-      const istHour = Number(
-        new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', hour: '2-digit', hour12: false })
-          .formatToParts(new Date())
-          .find((p) => p.type === 'hour')?.value ?? '0'
-      );
-      if (istHour >= 18) {
-        logout();
-        window.alert('Work hours ended at 6:00 PM IST. You have been logged out.');
-      }
-    };
-    const id = window.setInterval(check, 30_000);
-    return () => window.clearInterval(id);
-  }, [session?.role, logout]);
-
   // Routing does not reset scroll, so a deep-scrolled list would open the next
   // page already scrolled past its content.
   useEffect(() => {
@@ -141,7 +123,7 @@ export const AppLayout = memo(function AppLayout() {
         <div className={`p-5 border-b sidebar-divider ${sidebarCollapsed ? 'text-center px-2' : ''}`}>
           <div className={`flex items-center gap-2.5 ${sidebarCollapsed ? 'justify-center' : ''}`}>
             <img
-              src="/vayudesk-logo.jpg"
+              src="/vayudesk_logo.png"
               alt=""
               className={`rounded-lg object-cover shrink-0 ${sidebarCollapsed ? 'h-9 w-9' : 'h-9 w-9'}`}
             />

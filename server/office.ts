@@ -1,6 +1,7 @@
 import type { ServerSession } from './auth/session.ts';
 import { getDb } from './db.ts';
 import { haversineMeters, withPlaceName } from './geo.ts';
+import { notifyUser } from './push.ts';
 
 export type OfficeFence = {
   lat: number;
@@ -135,5 +136,15 @@ export async function applyPresenceSample(opts: {
     officeLabel: fence.label
   });
   await col.updateOne({ userId: opts.session.userId }, { $set: { lastEventAt: at, lastEventKind: kind } });
+
+  const entered = kind === 'office_enter';
+  void notifyUser(opts.session.userId, {
+    title: entered ? 'Office entered' : 'Office left',
+    body: entered
+      ? `Entered ${fence.label} · ${at.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' })} IST`
+      : `Left ${fence.label} · ${at.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' })} IST`,
+    data: { kind, officeLabel: fence.label }
+  }).catch(() => {});
+
   return { tracked: true, inside: confirmed === 'in', event: kind };
 }

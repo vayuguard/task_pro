@@ -34,13 +34,25 @@ export interface PerformanceScoreDto {
   userId: string;
   userName: string;
   overall: number | null;
+  previousOverall?: number | null;
+  delta?: number | null;
+  band?: 'elite' | 'strong' | 'solid' | 'developing' | 'at_risk' | 'unscored';
+  percentile?: number | null;
   confidence: 'low' | 'medium' | 'high';
   eligibleTasks: number;
+  activeWip?: number;
+  throughput?: number;
   components: Array<{
     id: string;
     label: string;
     weight: number;
     score: number | null;
+    detail: string;
+  }>;
+  insights?: Array<{
+    id: string;
+    tone: 'positive' | 'neutral' | 'watch';
+    title: string;
     detail: string;
   }>;
   disclaimer: string;
@@ -186,6 +198,36 @@ export async function apiGetNotifications(): Promise<{
   items: Array<{ id: string; tone: string; title: string; body: string; href: string }>;
 }> {
   return request('/notifications');
+}
+
+export type ReminderDto = {
+  id: string;
+  title: string;
+  body: string;
+  remindAt: string;
+  createdAt: string;
+  notifiedAt: string | null;
+  dismissedAt: string | null;
+};
+
+export async function apiListReminders(): Promise<{ ok: true; reminders: ReminderDto[] }> {
+  return request('/reminders');
+}
+
+export async function apiCreateReminder(input: {
+  title: string;
+  body?: string;
+  remindAt: string;
+}): Promise<{ ok: true; reminder: ReminderDto }> {
+  return request('/reminders', { method: 'POST', body: JSON.stringify(input) });
+}
+
+export async function apiDismissReminder(id: string): Promise<{ ok: true }> {
+  return request(`/reminders/${encodeURIComponent(id)}/dismiss`, { method: 'POST', body: '{}' });
+}
+
+export async function apiDeleteReminder(id: string): Promise<{ ok: true }> {
+  return request(`/reminders/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
 export async function apiListHolidays(): Promise<{

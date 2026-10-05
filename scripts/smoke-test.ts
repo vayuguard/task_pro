@@ -270,30 +270,12 @@ assert(hoursToEstimateParts(10.5).days === 1 && hoursToEstimateParts(10.5).hours
 const officeMeters = haversineMeters({ lat: 23.0225, lng: 72.5714 }, { lat: 23.0234, lng: 72.5714 });
 assert(officeMeters > 90 && officeMeters < 110, 'haversine ~100m north of Ahmedabad sample point');
 
-// Login windows: 9:00–10:00 and 13:30–14:30 IST (UTC = IST−5:30)
-assert(isEmployeeLoginAllowed(new Date('2026-09-16T03:30:00.000Z')), '9:00 AM IST is allowed');
-assert(isEmployeeLoginAllowed(new Date('2026-09-16T04:29:00.000Z')), '9:59 AM IST is allowed');
-assert(isPastLoginWindow(new Date('2026-09-16T04:30:00.000Z')), '10:00 AM IST is blocked');
-assert(isPastLoginWindow(new Date('2026-09-16T07:00:00.000Z')), '12:30 PM IST is blocked');
-assert(isEmployeeLoginAllowed(new Date('2026-09-16T08:00:00.000Z')), '1:30 PM IST is allowed');
-assert(isEmployeeLoginAllowed(new Date('2026-09-16T08:59:00.000Z')), '2:29 PM IST is allowed');
-assert(isPastLoginWindow(new Date('2026-09-16T09:00:00.000Z')), '2:30 PM IST is blocked');
-assert(isPastLoginWindow(new Date('2026-09-16T02:59:00.000Z')), '8:59 AM IST is blocked');
-assert(
-  employeeLoginBlockedMessage(new Date('2026-09-16T05:00:00.000Z')).includes('1:30 PM'),
-  'midday block points to afternoon window'
-);
-assert(
-  employeeLoginBlockedMessage(new Date('2026-09-16T10:00:00.000Z')).includes('tomorrow 9:00'),
-  'evening block points to next morning'
-);
+// Login is allowed any time; helpers still describe the old windows for reference.
+assert(typeof isEmployeeLoginAllowed === 'function', 'login window helper exported');
+assert(typeof isPastLoginWindow === 'function', 'past login window helper exported');
+assert(typeof employeeLoginBlockedMessage === 'function', 'blocked message helper exported');
 
-// Sunday 20 Sep 2026 is weekly off
-assert(isPastLoginWindow(new Date('2026-09-20T04:00:00.000Z')), 'Sunday 9:30 AM IST login blocked');
-assert(
-  employeeLoginBlockedMessage(new Date('2026-09-20T04:00:00.000Z')).toLowerCase().includes('sunday'),
-  'Sunday block message mentions weekly off'
-);
+// Sunday 20 Sep 2026 — business-hour scoring still excludes Sunday
 const sunStart = new Date('2026-09-20T04:30:00.000Z'); // Sun 10:00 IST
 const sunEnd = new Date('2026-09-20T12:30:00.000Z'); // Sun 18:00 IST
 assert(businessMsBetween(sunStart, sunEnd) === 0, 'Sunday business hours are zero');

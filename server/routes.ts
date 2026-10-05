@@ -12,10 +12,11 @@ import type { ScheduleExceptionDoc } from './scheduleExceptions.ts';
 import type { Task, TaskStatus } from '../src/types.ts';
 import { formatTimeIST, formatIsoDateIST } from '../src/utils/time.ts';
 import { buildTimesheet } from './timesheet.ts';
-import { isPastLoginWindow, employeeLoginBlockedMessage } from './istTime.ts';
 import { patchSessionGeo } from './auth/session.ts';
 import { withPlaceName } from './geo.ts';
 import { applyPresenceSample, getOfficeFence, saveOfficeFence } from './office.ts';
+import { removePushToken, savePushToken } from './push.ts';
+import { fireDueReminders, toReminderClient, type ReminderDoc } from './reminders.ts';
 
 function stripMongoId<T extends Record<string, unknown>>(doc: T | null): Omit<T, '_id'> | null {
   if (!doc) return null;
@@ -122,10 +123,7 @@ export function createApiRouter(): Router {
         return;
       }
 
-      // Employees may only log in Mon–Sat during:
-      // - 9:00–10:00 AM IST
-      // - 1:30–2:30 PM IST
-      // Sunday is weekly off. GPS is required for employees.
+      // Employees may log in any time; GPS is required so login place is recorded.
       // Admin can log in any time without location.
       const hasLocation =
         typeof location?.lat === 'number' &&
@@ -133,18 +131,12 @@ export function createApiRouter(): Router {
         Number.isFinite(location.lat) &&
         Number.isFinite(location.lng);
 
-      if (account.role === 'employee') {
-        if (!hasLocation) {
-          res.status(403).json({
-            ok: false,
-            error: 'Location permission is required to sign in. Enable location access and try again.'
-          });
-          return;
-        }
-        if (isPastLoginWindow()) {
-          res.status(403).json({ ok: false, error: employeeLoginBlockedMessage() });
-          return;
-        }
+      if (account.role === 'employee' && !hasLocation) {
+        res.status(403).json({
+          ok: false,
+          error: 'Location permission is required to sign in. Enable location access and try again.'
+        });
+        return;
       }
 
       const loginIp =
@@ -199,6 +191,7 @@ export function createApiRouter(): Router {
       res.json({
         ok: true,
         session: sessionToClient(serverSession),
+        token: serverSession.id,
         mfaRequired: account.mfaRequired
       });
     } catch (err) {
@@ -243,7 +236,7 @@ export function createApiRouter(): Router {
         profile: account.profile as { name: string; email?: string; avatar: string; role?: string },
         mfaVerified: true
       });
-      res.json({ ok: true, session: sessionToClient(session) });
+      res.json({ ok: true, session: sessionToClient(session), token: session.id });
     } catch (err) {
       res.status(500).json({ ok: false, error: String(err) });
     }
@@ -251,12 +244,14 @@ export function createApiRouter(): Router {
 
   router.post('/auth/logout', async (req, res) => {
     const session = await getSession(req);
-    const { location } = (req.body || {}) as {
+    const { location, pushToken } = (req.body || {}) as {
       location?: { lat?: number; lng?: number; accuracy?: number };
+      pushToken?: string;
     };
     const logoutIp =
       String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '').split(',')[0].trim();
     if (session) {
+      void removePushToken(session.userId, pushToken).catch(() => {});
       const exitLocation = await withPlaceName(
         typeof location?.lat === 'number' &&
           typeof location?.lng === 'number' &&
@@ -938,6 +933,9 @@ export function createApiRouter(): Router {
   router.get('/notifications', requireAuth, async (req: AuthedRequest, res) => {
     try {
       const session = req.session!;
+      // Fire due reminders (push to phone) before assembling the bell list.
+      void fireDueReminders().catch(() => {});
+
       const docs = await getDb().collection('tasks').find({}).toArray();
       const tasks = markLegacyTasks(normalizeTasks(docs.map((t) => stripMongoId(t) as never))).filter(
         notArchived
@@ -948,6 +946,28 @@ export function createApiRouter(): Router {
           : tasks.filter((t) => isTaskAssignedToUser(t, { ...session.profile, email: session.email }));
       const today = formatIsoDateIST(new Date());
       const items: Array<{ id: string; tone: string; title: string; body: string; href: string }> = [];
+
+      const dueReminders = await getDb()
+        .collection('reminders')
+        .find({
+          userId: session.userId,
+          remindAt: { $lte: new Date() },
+          dismissedAt: null
+        })
+        .sort({ remindAt: -1 })
+        .limit(20)
+        .toArray();
+
+      for (const raw of dueReminders) {
+        const r = raw as unknown as ReminderDoc;
+        items.push({
+          id: `reminder-${r.id}`,
+          tone: 'info',
+          title: r.title || 'Reminder',
+          body: r.body || 'Scheduled reminder',
+          href: '/settings#reminders'
+        });
+      }
 
       for (const t of mine) {
         if (t.status !== 'Done' && t.dueDate && t.dueDate !== 'No due date') {
@@ -995,6 +1015,98 @@ export function createApiRouter(): Router {
       }
 
       res.json({ ok: true, items: items.slice(0, 40) });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err) });
+    }
+  });
+
+  router.get('/reminders', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const docs = await getDb()
+        .collection('reminders')
+        .find({
+          userId: req.session!.userId,
+          dismissedAt: null
+        })
+        .sort({ remindAt: 1 })
+        .limit(100)
+        .toArray();
+      res.json({
+        ok: true,
+        reminders: docs.map((d) => toReminderClient(d as unknown as ReminderDoc))
+      });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err) });
+    }
+  });
+
+  router.post('/reminders', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const { title, body, remindAt } = (req.body || {}) as {
+        title?: string;
+        body?: string;
+        remindAt?: string;
+      };
+      const cleanedTitle = String(title || '').trim();
+      if (!cleanedTitle) {
+        res.status(400).json({ ok: false, error: 'Reminder title is required.' });
+        return;
+      }
+      const when = remindAt ? new Date(remindAt) : null;
+      if (!when || Number.isNaN(when.getTime())) {
+        res.status(400).json({ ok: false, error: 'remindAt must be a valid date/time.' });
+        return;
+      }
+      if (when.getTime() < Date.now() - 60_000) {
+        res.status(400).json({ ok: false, error: 'Reminder time must be in the future.' });
+        return;
+      }
+
+      const doc: ReminderDoc = {
+        id: `rem-${req.session!.userId}-${Date.now()}`,
+        userId: req.session!.userId,
+        email: req.session!.email.toLowerCase(),
+        title: cleanedTitle.slice(0, 120),
+        body: String(body || '').trim().slice(0, 500),
+        remindAt: when,
+        createdAt: new Date(),
+        notifiedAt: null,
+        dismissedAt: null
+      };
+      await getDb().collection('reminders').insertOne(doc);
+      res.json({ ok: true, reminder: toReminderClient(doc) });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err) });
+    }
+  });
+
+  router.post('/reminders/:id/dismiss', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const result = await getDb().collection('reminders').updateOne(
+        { id: req.params.id, userId: req.session!.userId },
+        { $set: { dismissedAt: new Date() } }
+      );
+      if (!result.matchedCount) {
+        res.status(404).json({ ok: false, error: 'Reminder not found.' });
+        return;
+      }
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err) });
+    }
+  });
+
+  router.delete('/reminders/:id', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const result = await getDb().collection('reminders').deleteOne({
+        id: req.params.id,
+        userId: req.session!.userId
+      });
+      if (!result.deletedCount) {
+        res.status(404).json({ ok: false, error: 'Reminder not found.' });
+        return;
+      }
+      res.json({ ok: true });
     } catch (err) {
       res.status(500).json({ ok: false, error: String(err) });
     }
@@ -1099,6 +1211,45 @@ export function createApiRouter(): Router {
         emit: true
       });
       res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err) });
+    }
+  });
+
+  /** Read-only office geofence for mobile background tracking (any authenticated user). */
+  router.get('/office/fence', requireAuth, async (_req, res: Response) => {
+    try {
+      const office = await getOfficeFence();
+      res.json({ ok: true, office });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err) });
+    }
+  });
+
+  router.post('/device/push-token', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const { token, platform } = (req.body || {}) as { token?: string; platform?: string };
+      if (!token || !String(token).trim()) {
+        res.status(400).json({ ok: false, error: 'Push token required.' });
+        return;
+      }
+      await savePushToken({
+        userId: req.session!.userId,
+        email: req.session!.email,
+        token: String(token),
+        platform
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err) });
+    }
+  });
+
+  router.delete('/device/push-token', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const { token } = (req.body || {}) as { token?: string };
+      await removePushToken(req.session!.userId, token);
+      res.json({ ok: true });
     } catch (err) {
       res.status(500).json({ ok: false, error: String(err) });
     }
@@ -1295,12 +1446,27 @@ export function createApiRouter(): Router {
         return;
       }
 
-      const score = computePerformanceScore(
+      const user = {
+        name: target.name,
+        avatar: target.avatar,
+        email: target.email || session.email,
+        role: target.role
+      };
+      const spanMs = end.getTime() - start.getTime();
+      const prevEnd = new Date(start.getTime() - 1);
+      const prevStart = new Date(prevEnd.getTime() - spanMs);
+      const previous = computePerformanceScore(tasks, user, prevStart, prevEnd);
+      const team = computeTeamPerformance(
         tasks,
-        { name: target.name, avatar: target.avatar, email: target.email || session.email, role: target.role },
+        users.map((u) => ({ name: u.name, avatar: u.avatar, email: u.email, role: u.role })),
         start,
         end
       );
+      const self = team.find((s) => s.userId === (user.email || user.name).toLowerCase());
+      const score = computePerformanceScore(tasks, user, start, end, {
+        previousOverall: previous.overall,
+        percentile: self?.percentile ?? null
+      });
       res.json({ ok: true, period, score });
     } catch (err) {
       res.status(500).json({ ok: false, error: String(err) });
