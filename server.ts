@@ -7,6 +7,7 @@ import { connectDb, DB_NAME } from './server/db.ts';
 import { seedDatabase } from './server/seed.ts';
 import { createApiRouter } from './server/routes.ts';
 import { fireDueReminders } from './server/reminders.ts';
+import { enforceWorkdayEndLogout } from './server/workday.ts';
 
 dotenv.config();
 
@@ -66,6 +67,17 @@ const app = express();
   };
   reminderTick();
   setInterval(reminderTick, 60_000);
+
+  // Force logout every device at/after 6:00 PM IST (once per day).
+  const workdayTick = () => {
+    void enforceWorkdayEndLogout()
+      .then((r) => {
+        if (r.ran) console.log(`[server] 6PM IST logout cleared ${r.sessions} session(s)`);
+      })
+      .catch(() => {});
+  };
+  workdayTick();
+  setInterval(workdayTick, 30_000);
 
   server.on('error', (err: NodeJS.ErrnoException) => {
     if (err.code === 'EADDRINUSE') {

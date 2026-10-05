@@ -103,8 +103,8 @@ function Column({
   return (
     <div
       ref={setNodeRef}
-      className={`flex flex-col min-w-[220px] w-[220px] sm:min-w-0 sm:w-auto sm:flex-1 rounded-xl border p-3 transition-colors transition-transform ${
-        isOver ? 'border-accent bg-accent-soft/30 shadow-sm scale-[1.01]' : 'border-border bg-surface-sunken/50'
+      className={`flex flex-col w-full rounded-xl border p-3 transition-colors ${
+        isOver ? 'border-accent bg-accent-soft/30 shadow-sm' : 'border-border bg-surface-sunken/50'
       }`}
     >
       <h3 className="text-xs font-bold uppercase tracking-wide text-ink-muted mb-3 flex justify-between">
@@ -132,6 +132,7 @@ function Column({
 export default function BoardPage() {
   const { visibleTasks, loading, transitionTask, pauseTimer, resumeTimer, holidayDates } = useData();
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [activeColumn, setActiveColumn] = useState<BoardColumn>('To Do');
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }));
 
   const byColumn = useMemo(() => {
@@ -200,26 +201,39 @@ export default function BoardPage() {
     <div>
       <PageHeader
         title="Board"
-        subtitle="One live In Progress task per person · Mon–Sat 10:00–18:00 IST · Sunday weekly off"
+        subtitle="Tap a section · one live In Progress task per person · timers Mon–Sat 10:00–18:00 IST"
       />
+      <div className="grid grid-cols-5 gap-2 mb-4">
+        {columns.map((col) => {
+          const count = byColumn[col].length;
+          const selected = activeColumn === col;
+          return (
+            <button
+              key={col}
+              type="button"
+              onClick={() => setActiveColumn(col)}
+              className={`chip w-full justify-center text-center px-2 py-2 ${selected ? 'chip-active' : ''}`}
+            >
+              <span className="truncate">{col}</span>
+              <span className="ml-1 tabular-nums opacity-80">{count}</span>
+            </button>
+          );
+        })}
+      </div>
       <DndContext
         sensors={sensors}
         collisionDetection={closestCorners}
         onDragStart={(e) => setActiveId(String(e.active.id))}
         onDragEnd={onDragEnd}
       >
-        <div className="flex gap-4 overflow-x-auto pb-4 custom-scrollbar lg:grid lg:grid-cols-5 lg:overflow-visible">
-          {columns.map((col) => (
-            <div key={col}>
-              <Column
-                id={col}
-                title={col}
-                tasks={byColumn[col]}
-                holidayDates={holidayDates}
-                emptyHint={COLUMN_HINTS[col]}
-              />
-            </div>
-          ))}
+        <div className="max-w-3xl">
+          <Column
+            id={activeColumn}
+            title={activeColumn}
+            tasks={byColumn[activeColumn]}
+            holidayDates={holidayDates}
+            emptyHint={COLUMN_HINTS[activeColumn]}
+          />
         </div>
         <DragOverlay>{activeTask ? <TaskCard task={activeTask} dragging holidayDates={holidayDates} /> : null}</DragOverlay>
       </DndContext>

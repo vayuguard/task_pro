@@ -121,14 +121,14 @@ export const AppLayout = memo(function AppLayout() {
         }`}
       >
         <div className={`p-5 border-b sidebar-divider ${sidebarCollapsed ? 'text-center px-2' : ''}`}>
-          <div className={`flex items-center gap-2.5 ${sidebarCollapsed ? 'justify-center' : ''}`}>
+          <div className={`flex items-center gap-3 ${sidebarCollapsed ? 'justify-center' : ''}`}>
             <img
               src="/vayudesk_logo.png"
               alt=""
-              className={`rounded-lg object-cover shrink-0 ${sidebarCollapsed ? 'h-9 w-9' : 'h-9 w-9'}`}
+              className="h-10 w-10 object-contain shrink-0"
             />
             {!sidebarCollapsed && (
-              <div className="min-w-0">
+              <div className="min-w-0 leading-tight">
                 <p className="font-display text-xl font-semibold tracking-tight truncate">VayuDesk</p>
                 <p className="text-xs sidebar-muted mt-0.5">by Vayuguard</p>
               </div>

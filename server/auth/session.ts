@@ -83,6 +83,16 @@ export async function destroySession(req: Request, res: Response): Promise<void>
   res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; Max-Age=0; SameSite=Lax`);
 }
 
+/** Wipe active employee sessions (6 PM IST forced logout across devices). Admins stay signed in. */
+export async function destroyAllSessions(): Promise<number> {
+  const result = await getDb().collection('sessions').deleteMany({ role: 'employee' });
+  return result.deletedCount || 0;
+}
+
+export async function destroySessionById(sessionId: string): Promise<void> {
+  await getDb().collection('sessions').deleteOne({ id: sessionId });
+}
+
 export async function getSession(req: Request): Promise<ServerSession | null> {
   const sid = getSessionIdFromRequest(req);
   if (!sid) return null;

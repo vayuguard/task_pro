@@ -4,7 +4,7 @@ import { DEMO_MFA_CODE } from '../src/auth/auth.ts';
 import { normalizeTask, normalizeTasks, isTaskAssignedToUser } from '../src/utils/tasks.ts';
 import { sendEmployeeCredentials } from './mail.ts';
 import { verifyPassword, hashPassword } from './auth/password.ts';
-import { createSession, destroySession, getSession } from './auth/session.ts';
+import { createSession, destroySession, getSession, patchSessionGeo } from './auth/session.ts';
 import { requireAuth, requireAdmin, sessionToClient, type AuthedRequest } from './middleware/auth.ts';
 import { transitionTaskOnServer, markLegacyTasks, enrichTaskForClient, reassignTask, pauseWorkTimer, resumeWorkTimer } from './taskService.ts';
 import { computePerformanceScore, computeTeamPerformance } from './scoring.ts';
@@ -12,11 +12,17 @@ import type { ScheduleExceptionDoc } from './scheduleExceptions.ts';
 import type { Task, TaskStatus } from '../src/types.ts';
 import { formatTimeIST, formatIsoDateIST } from '../src/utils/time.ts';
 import { buildTimesheet } from './timesheet.ts';
-import { patchSessionGeo } from './auth/session.ts';
 import { withPlaceName } from './geo.ts';
 import { applyPresenceSample, getOfficeFence, saveOfficeFence } from './office.ts';
 import { removePushToken, savePushToken } from './push.ts';
 import { fireDueReminders, toReminderClient, type ReminderDoc } from './reminders.ts';
+import {
+  employeeLoginBlockedMessage,
+  isEmployeeLoginAllowed,
+  isPastWorkHours,
+  istDayBounds
+} from './istTime.ts';
+import { enforceWorkdayEndLogout } from './workday.ts';
 
 function stripMongoId<T extends Record<string, unknown>>(doc: T | null): Omit<T, '_id'> | null {
   if (!doc) return null;
@@ -104,6 +110,8 @@ export function createApiRouter(): Router {
 
   router.post('/auth/login', async (req: Request, res: Response) => {
     try {
+      void enforceWorkdayEndLogout().catch(() => {});
+
       const { email, password, location } = req.body as {
         email?: string;
         password?: string;
@@ -123,18 +131,38 @@ export function createApiRouter(): Router {
         return;
       }
 
-      // Employees may log in any time; GPS is required so login place is recorded.
-      // Admin can log in any time without location.
+      const role = account.role as 'admin' | 'employee';
+      const now = new Date();
+
+      // Employees: login only 8:00 AM – 6:00 PM IST. Admin may sign in anytime for ops.
+      if (role === 'employee' && !isEmployeeLoginAllowed(now)) {
+        res.status(403).json({ ok: false, error: employeeLoginBlockedMessage(now) });
+        return;
+      }
+      if (role === 'employee' && isPastWorkHours(now)) {
+        res.status(403).json({ ok: false, error: employeeLoginBlockedMessage(now) });
+        return;
+      }
+
+      const { start, end } = istDayBounds(now);
+      const emailKey = (account.email as string).toLowerCase();
+      const existingToday = await getDb().collection('login_log').findOne({
+        email: emailKey,
+        $or: [{ enterAt: { $gte: start, $lte: end } }, { loginAt: { $gte: start, $lte: end } }]
+      });
+      const isFirstLoginToday = !existingToday;
+
       const hasLocation =
         typeof location?.lat === 'number' &&
         typeof location?.lng === 'number' &&
         Number.isFinite(location.lat) &&
         Number.isFinite(location.lng);
 
-      if (account.role === 'employee' && !hasLocation) {
+      // First login of the day requires GPS (employees) so attendance place is recorded once.
+      if (role === 'employee' && isFirstLoginToday && !hasLocation) {
         res.status(403).json({
           ok: false,
-          error: 'Location permission is required to sign in. Enable location access and try again.'
+          error: 'Location permission is required for your first login of the day. Enable location and try again.'
         });
         return;
       }
@@ -144,13 +172,13 @@ export function createApiRouter(): Router {
 
       await getDb().collection('users').updateOne(
         { id: account.id },
-        { $set: { lastLoginAt: new Date(), lastLoginIp: loginIp } }
+        { $set: { lastLoginAt: now, lastLoginIp: loginIp } }
       );
 
       const serverSession = await createSession(res, {
         userId: account.id as string,
         email: account.email as string,
-        role: account.role as 'admin' | 'employee',
+        role,
         profile: account.profile as { name: string; email?: string; avatar: string; role?: string },
         mfaVerified: !(account.mfaRequired as boolean),
         loginLat:
@@ -165,34 +193,38 @@ export function createApiRouter(): Router {
           : null
       );
 
-      // Record login event for admin visibility (exact place when GPS granted).
-      const loginRecord = {
-        email: (account.email as string).toLowerCase(),
-        name: (account.profile as { name: string }).name,
-        ip: loginIp,
-        loginAt: new Date(),
-        enterAt: new Date(),
-        enterIp: loginIp,
-        enterLocation,
-        locationStatus: enterLocation ? 'recorded' : 'unavailable',
-        exitAt: null,
-        exitLocation: null,
-        sessionId: serverSession.id
-      };
-      void getDb().collection('login_log').insertOne(loginRecord).catch(() => {});
+      // Record login time + location only on the first successful login of the IST day.
+      if (isFirstLoginToday) {
+        const loginRecord = {
+          email: emailKey,
+          name: (account.profile as { name: string }).name,
+          ip: loginIp,
+          loginAt: now,
+          enterAt: now,
+          enterIp: loginIp,
+          enterLocation,
+          locationStatus: enterLocation ? 'recorded' : 'unavailable',
+          exitAt: null,
+          exitLocation: null,
+          sessionId: serverSession.id
+        };
+        void getDb().collection('login_log').insertOne(loginRecord).catch(() => {});
+        void applyPresenceSample({
+          session: serverSession,
+          location: enterLocation,
+          ip: loginIp,
+          emit: false
+        }).catch(() => {});
+      }
+
       void patchSessionGeo(serverSession.id, loginIp).catch(() => {});
-      void applyPresenceSample({
-        session: serverSession,
-        location: enterLocation,
-        ip: loginIp,
-        emit: false
-      }).catch(() => {});
 
       res.json({
         ok: true,
         session: sessionToClient(serverSession),
         token: serverSession.id,
-        mfaRequired: account.mfaRequired
+        mfaRequired: account.mfaRequired,
+        firstLoginToday: isFirstLoginToday
       });
     } catch (err) {
       res.status(500).json({ ok: false, error: String(err) });

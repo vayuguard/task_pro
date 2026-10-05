@@ -32,41 +32,52 @@ export function isSundayIst(date: Date = new Date()): boolean {
   return getIstHour(date).weekday === 0;
 }
 
-/**
- * Employee login windows (IST), Mon–Sat only:
- * - 9:00 AM – 10:00 AM
- * - 1:30 PM – 2:30 PM
- * Sunday is a weekly off. Outside windows only admin may log in.
- */
-export function isEmployeeLoginAllowed(date: Date = new Date()): boolean {
-  if (isSundayIst(date)) return false;
-  const mins = istMinutes(date);
-  if (mins >= 9 * 60 && mins < 10 * 60) return true;
-  if (mins >= 13 * 60 + 30 && mins < 14 * 60 + 30) return true;
-  return false;
+/** Calendar day key in IST, e.g. 2026-10-05 */
+export function istDayKey(date: Date = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: TZ,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).format(date);
 }
 
-/** True when employees are outside both login windows or it is Sunday. */
+/**
+ * Start/end of the given IST calendar day as UTC Date bounds (for Mongo queries).
+ * Uses noon UTC ± offsets via format — approximate via known IST offset + day string.
+ */
+export function istDayBounds(date: Date = new Date()): { start: Date; end: Date; day: string } {
+  const day = istDayKey(date);
+  // IST = UTC+5:30 → day starts at 18:30 previous UTC calendar day
+  const [y, m, d] = day.split('-').map(Number);
+  const start = new Date(Date.UTC(y, m - 1, d, 0, 0, 0) - (5 * 60 + 30) * 60_000);
+  const end = new Date(start.getTime() + 24 * 60 * 60_000 - 1);
+  return { start, end, day };
+}
+
+/**
+ * Employee login window (IST): after 8:00 AM and before 6:00 PM, any day including Sunday
+ * unless you want Sunday off — user asked 8AM–6PM only, so Sunday is allowed if in window.
+ */
+export function isEmployeeLoginAllowed(date: Date = new Date()): boolean {
+  const mins = istMinutes(date);
+  return mins >= 8 * 60 && mins < 18 * 60;
+}
+
+/** True when outside the 8:00–18:00 IST login window. */
 export function isPastLoginWindow(date: Date = new Date()): boolean {
   return !isEmployeeLoginAllowed(date);
 }
 
 export function employeeLoginBlockedMessage(date: Date = new Date()): string {
-  if (isSundayIst(date)) {
-    return 'Sunday is a weekly off. Login opens Monday 9:00 AM–10:00 AM IST.';
-  }
   const mins = istMinutes(date);
-  if (mins < 9 * 60) {
-    return 'Login opens at 9:00 AM IST. Please try again then.';
+  if (mins < 8 * 60) {
+    return 'Login opens at 8:00 AM IST. Please try again then.';
   }
-  if (mins >= 10 * 60 && mins < 13 * 60 + 30) {
-    return 'Morning login closed at 10:00 AM IST. Next window is 1:30 PM–2:30 PM IST.';
-  }
-  return 'Login closed after 2:30 PM IST. Next window is tomorrow 9:00 AM–10:00 AM IST (Sunday is off).';
+  return 'Login closed after 6:00 PM IST. You can sign in again tomorrow after 8:00 AM.';
 }
 
 /** True if IST time is at or after 6 PM (session auto-logout). */
 export function isPastWorkHours(date: Date = new Date()): boolean {
-  const { hour } = getIstHour(date);
-  return hour >= 18;
+  return istMinutes(date) >= 18 * 60;
 }

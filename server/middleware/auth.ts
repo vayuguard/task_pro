@@ -1,5 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
-import { getSession, touchSession, type ServerSession } from '../auth/session.ts';
+import { destroySessionById, getSession, touchSession, type ServerSession } from '../auth/session.ts';
+import { isPastWorkHours } from '../istTime.ts';
 
 export type AuthedRequest = Request & { session?: ServerSession };
 
@@ -7,6 +8,15 @@ export async function requireAuth(req: AuthedRequest, res: Response, next: NextF
   const session = await getSession(req);
   if (!session) {
     res.status(401).json({ ok: false, error: 'Authentication required.' });
+    return;
+  }
+  // Employees are forced offline at 6:00 PM IST on every device; admins may stay signed in for ops.
+  if (session.role === 'employee' && isPastWorkHours()) {
+    await destroySessionById(session.id);
+    res.status(401).json({
+      ok: false,
+      error: 'Workday ended at 6:00 PM IST. You were signed out from all devices. Login opens again after 8:00 AM.'
+    });
     return;
   }
   if (!session.mfaVerified && session.role === 'admin') {

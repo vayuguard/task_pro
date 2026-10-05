@@ -30,7 +30,7 @@ export default function MfaPage() {
         <img
           src="/vayudesk_logo.png"
           alt="VayuDesk"
-          className="h-12 w-12 rounded-xl object-cover mb-4"
+          className="h-14 w-14 object-contain mb-4"
         />
         <h1 className="font-display text-xl font-semibold">Verify your identity</h1>
         <p className="text-sm text-ink-muted mt-1">Enter the 6-digit code for {session?.email}</p>

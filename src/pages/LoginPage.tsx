@@ -61,12 +61,12 @@ export default function LoginPage() {
           <img
             src="/vayudesk_logo.png"
             alt="VayuDesk"
-            className="mx-auto h-16 w-16 rounded-2xl object-cover logo-3d"
+            className="mx-auto h-20 w-20 object-contain"
           />
           <h1 className="font-display text-3xl font-semibold text-ink mt-4">VayuDesk</h1>
           <p className="text-sm text-ink-muted mt-2">Sign in to your workspace</p>
           <p className="text-xs text-ink-faint mt-2">
-            Employees need location access · login and logout times are recorded with place
+            Login 8:00 AM–6:00 PM IST · first login of the day records time &amp; place · auto sign-out at 6:00 PM
           </p>
         </div>
         <form onSubmit={onSubmit} className="panel panel-3d p-6 space-y-4">
