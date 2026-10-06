@@ -1,4 +1,5 @@
 import type { ServerSession } from './auth/session.ts';
+import type { PresenceActor } from './auth/deviceTrack.ts';
 import { getDb } from './db.ts';
 import { haversineMeters, withPlaceName } from './geo.ts';
 import { notifyUser } from './push.ts';
@@ -76,7 +77,7 @@ function sideOfFence(distanceM: number, radiusM: number): 'in' | 'out' | 'edge' 
 }
 
 export async function applyPresenceSample(opts: {
-  session: ServerSession;
+  session: Pick<ServerSession, 'userId' | 'email' | 'id'> & { profile: { name: string } } | PresenceActor;
   location: { lat?: number; lng?: number; accuracy?: number; label?: string; source?: string } | null;
   ip: string;
   emit: boolean;
@@ -87,21 +88,27 @@ export async function applyPresenceSample(opts: {
   const point = await withPlaceName(opts.location);
   if (!point) return { tracked: true, inside: null, event: null };
 
+  const actor = opts.session as PresenceActor & { profile?: { name: string }; id?: string };
+  const userId = actor.userId;
+  const email = actor.email.toLowerCase();
+  const name = actor.name || actor.profile?.name || email;
+  const sessionId = actor.sessionId || actor.id || '';
+
   const distanceM = Math.round(haversineMeters(point, fence));
   const side = sideOfFence(distanceM, fence.radiusM);
   const col = getDb().collection('presence_state');
-  const prev = await col.findOne({ userId: opts.session.userId });
+  const prev = await col.findOne({ userId });
   const previous: 'in' | 'out' | null = prev?.inside === true ? 'in' : prev?.inside === false ? 'out' : null;
   const confirmed: 'in' | 'out' | null = side === 'edge' ? previous : side;
 
   await col.updateOne(
-    { userId: opts.session.userId },
+    { userId },
     {
       $set: {
-        userId: opts.session.userId,
-        email: opts.session.email.toLowerCase(),
-        name: opts.session.profile.name,
-        sessionId: opts.session.id,
+        userId,
+        email,
+        name,
+        sessionId,
         inside: confirmed === 'in' ? true : confirmed === 'out' ? false : prev?.inside ?? null,
         lastAt: new Date(),
         lastDistanceM: distanceM,
@@ -112,7 +119,15 @@ export async function applyPresenceSample(opts: {
     { upsert: true }
   );
 
-  if (!opts.emit || confirmed == null || previous == null || confirmed === previous) {
+  if (!opts.emit || confirmed == null) {
+    return { tracked: true, inside: confirmed === 'in', event: null };
+  }
+
+  // First confirmed sample: if already inside the fence, record enter immediately
+  // (previously skipped because previous was null, so enter times never appeared).
+  const firstEnter = previous == null && confirmed === 'in';
+  const transition = previous != null && confirmed !== previous;
+  if (!firstEnter && !transition) {
     return { tracked: true, inside: confirmed === 'in', event: null };
   }
 
@@ -124,21 +139,22 @@ export async function applyPresenceSample(opts: {
   const kind: OfficeEventKind = confirmed === 'in' ? 'office_enter' : 'office_leave';
   const at = new Date();
   await getDb().collection('location_events').insertOne({
-    id: `loc-${opts.session.userId}-${at.getTime()}`,
+    id: `loc-${userId}-${at.getTime()}`,
     kind,
-    email: opts.session.email.toLowerCase(),
-    name: opts.session.profile.name,
-    sessionId: opts.session.id,
+    email,
+    name,
+    sessionId,
     at,
     ip: opts.ip,
     location: point,
     distanceM,
-    officeLabel: fence.label
+    officeLabel: fence.label,
+    signedIn: !String(sessionId).startsWith('trk_')
   });
-  await col.updateOne({ userId: opts.session.userId }, { $set: { lastEventAt: at, lastEventKind: kind } });
+  await col.updateOne({ userId }, { $set: { lastEventAt: at, lastEventKind: kind } });
 
   const entered = kind === 'office_enter';
-  void notifyUser(opts.session.userId, {
+  void notifyUser(userId, {
     title: entered ? 'Office entered' : 'Office left',
     body: entered
       ? `Entered ${fence.label} · ${at.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' })} IST`

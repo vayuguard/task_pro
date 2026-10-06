@@ -5,7 +5,8 @@ import { normalizeTask, normalizeTasks, isTaskAssignedToUser } from '../src/util
 import { sendEmployeeCredentials } from './mail.ts';
 import { verifyPassword, hashPassword } from './auth/password.ts';
 import { createSession, destroySession, getSession, patchSessionGeo } from './auth/session.ts';
-import { requireAuth, requireAdmin, sessionToClient, type AuthedRequest } from './middleware/auth.ts';
+import { issueDeviceTrackToken } from './auth/deviceTrack.ts';
+import { requireAuth, requireAdmin, requirePresence, sessionToClient, type AuthedRequest, type PresenceRequest } from './middleware/auth.ts';
 import { transitionTaskOnServer, markLegacyTasks, enrichTaskForClient, reassignTask, pauseWorkTimer, resumeWorkTimer } from './taskService.ts';
 import { computePerformanceScore, computeTeamPerformance } from './scoring.ts';
 import type { ScheduleExceptionDoc } from './scheduleExceptions.ts';
@@ -219,10 +220,19 @@ export function createApiRouter(): Router {
 
       void patchSessionGeo(serverSession.id, loginIp).catch(() => {});
 
+      // Durable device track token — office enter/leave keeps working after logout / 6PM session wipe.
+      const track = await issueDeviceTrackToken({
+        userId: account.id as string,
+        email: account.email as string,
+        name: (account.profile as { name: string }).name,
+        role
+      });
+
       res.json({
         ok: true,
         session: sessionToClient(serverSession),
         token: serverSession.id,
+        trackToken: track.id,
         mfaRequired: account.mfaRequired,
         firstLoginToday: isFirstLoginToday
       });
@@ -268,7 +278,13 @@ export function createApiRouter(): Router {
         profile: account.profile as { name: string; email?: string; avatar: string; role?: string },
         mfaVerified: true
       });
-      res.json({ ok: true, session: sessionToClient(session), token: session.id });
+      const track = await issueDeviceTrackToken({
+        userId: account.id as string,
+        email: account.email as string,
+        name: (account.profile as { name: string }).name,
+        role: account.role as 'admin' | 'employee'
+      });
+      res.json({ ok: true, session: sessionToClient(session), token: session.id, trackToken: track.id });
     } catch (err) {
       res.status(500).json({ ok: false, error: String(err) });
     }
@@ -1228,7 +1244,7 @@ export function createApiRouter(): Router {
     }
   });
 
-  router.post('/presence', requireAuth, async (req: AuthedRequest, res: Response) => {
+  router.post('/presence', requirePresence, async (req: PresenceRequest, res: Response) => {
     try {
       const { location } = (req.body || {}) as {
         location?: { lat?: number; lng?: number; accuracy?: number };
@@ -1237,7 +1253,7 @@ export function createApiRouter(): Router {
         .split(',')[0]
         .trim();
       const result = await applyPresenceSample({
-        session: req.session!,
+        session: req.presence!,
         location: location || null,
         ip,
         emit: true
@@ -1248,8 +1264,8 @@ export function createApiRouter(): Router {
     }
   });
 
-  /** Read-only office geofence for mobile background tracking (any authenticated user). */
-  router.get('/office/fence', requireAuth, async (_req, res: Response) => {
+  /** Read-only office geofence for mobile background tracking (session or device track token). */
+  router.get('/office/fence', requirePresence, async (_req, res: Response) => {
     try {
       const office = await getOfficeFence();
       res.json({ ok: true, office });

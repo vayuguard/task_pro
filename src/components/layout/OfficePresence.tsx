@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import { apiPresencePing, type GeoPoint } from '../../api/client';
 
-function readPoint(): Promise<GeoPoint | undefined> {
+function readPrecisePoint(): Promise<GeoPoint | undefined> {
   return new Promise((resolve) => {
     if (!navigator.geolocation) {
       resolve(undefined);
@@ -17,7 +17,8 @@ function readPoint(): Promise<GeoPoint | undefined> {
         });
       },
       () => resolve(undefined),
-      { enableHighAccuracy: true, timeout: 12_000, maximumAge: 30_000 }
+      // Exact GPS — never reuse a stale / approximate network location.
+      { enableHighAccuracy: true, timeout: 20_000, maximumAge: 0 }
     );
   });
 }
@@ -30,19 +31,42 @@ export function OfficePresence() {
     if (!isLoggedIn || !session) return;
     let cancelled = false;
     let lastSent = 0;
+    let watchId: number | null = null;
+
+    const send = (point: GeoPoint) => {
+      const now = Date.now();
+      if (now - lastSent < 45_000) return;
+      // Skip coarse samples (city-level / Wi-Fi approx)
+      if (typeof point.accuracy === 'number' && point.accuracy > 200) return;
+      lastSent = now;
+      void apiPresencePing(point).catch(() => {});
+    };
 
     const ping = () => {
-      const now = Date.now();
-      if (now - lastSent < 60_000) return;
-      lastSent = now;
-      void readPoint().then((point) => {
+      void readPrecisePoint().then((point) => {
         if (cancelled || !point) return;
-        void apiPresencePing(point).catch(() => {});
+        send(point);
       });
     };
 
     ping();
-    const intervalId = window.setInterval(ping, 90_000);
+    const intervalId = window.setInterval(ping, 60_000);
+
+    if (navigator.geolocation) {
+      watchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          if (cancelled) return;
+          send({
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            accuracy: pos.coords.accuracy
+          });
+        },
+        () => {},
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 25_000 }
+      );
+    }
+
     const onVis = () => {
       if (document.visibilityState === 'visible') ping();
     };
@@ -52,6 +76,7 @@ export function OfficePresence() {
       cancelled = true;
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', onVis);
+      if (watchId != null) navigator.geolocation.clearWatch(watchId);
     };
   }, [isLoggedIn, session?.userId]);
 

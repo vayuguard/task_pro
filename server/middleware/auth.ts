@@ -1,8 +1,10 @@
 import type { Request, Response, NextFunction } from 'express';
 import { destroySessionById, getSession, touchSession, type ServerSession } from '../auth/session.ts';
+import { resolvePresenceActor, type PresenceActor } from '../auth/deviceTrack.ts';
 import { isPastWorkHours } from '../istTime.ts';
 
 export type AuthedRequest = Request & { session?: ServerSession };
+export type PresenceRequest = Request & { presence?: PresenceActor };
 
 export async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
   const session = await getSession(req);
@@ -25,6 +27,17 @@ export async function requireAuth(req: AuthedRequest, res: Response, next: NextF
   }
   req.session = session;
   touchSession(session.id).catch(() => {});
+  next();
+}
+
+/** Session OR durable device track token — for office enter/leave while signed out. */
+export async function requirePresence(req: PresenceRequest, res: Response, next: NextFunction) {
+  const actor = await resolvePresenceActor(req);
+  if (!actor) {
+    res.status(401).json({ ok: false, error: 'Device tracking credential required.' });
+    return;
+  }
+  req.presence = actor;
   next();
 }
 

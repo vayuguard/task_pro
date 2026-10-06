@@ -39,7 +39,15 @@ export async function removePushToken(userId: string, token?: string): Promise<v
 }
 
 async function sendExpoMessages(
-  messages: Array<{ to: string; title: string; body: string; data?: Record<string, string>; sound: string }>
+  messages: Array<{
+    to: string;
+    title: string;
+    body: string;
+    data?: Record<string, string>;
+    sound: string;
+    channelId?: string;
+    priority?: string;
+  }>
 ): Promise<void> {
   if (messages.length === 0) return;
   try {
@@ -68,7 +76,9 @@ export async function notifyUser(userId: string, payload: PushPayload): Promise<
       title: payload.title,
       body: payload.body,
       data: payload.data,
-      sound: 'default'
+      sound: 'default',
+      channelId: 'office',
+      priority: 'high'
     }))
   );
 }

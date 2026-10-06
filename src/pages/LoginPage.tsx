@@ -20,6 +20,7 @@ export default function LoginPage() {
         resolve(undefined);
         return;
       }
+      // Ask the browser for an exact GPS fix (not approximate IP/Wi-Fi location).
       navigator.geolocation.getCurrentPosition(
         (pos) =>
           resolve({
@@ -28,7 +29,7 @@ export default function LoginPage() {
             accuracy: pos.coords.accuracy
           }),
         () => resolve(undefined),
-        { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+        { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
       );
     });
 

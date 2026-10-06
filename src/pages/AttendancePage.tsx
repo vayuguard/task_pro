@@ -173,8 +173,25 @@ export default function AttendancePage() {
                     <td className="p-2.5 sm:p-3 text-ink-muted text-xs cell-3d break-all">{r.email}</td>
                     <td className="p-2.5 sm:p-3 tabular-nums text-xs cell-3d">{fmtClock(r.loginAt)}</td>
                     <td className="p-2.5 sm:p-3 text-xs text-ink-muted cell-3d break-words leading-snug">
-                      {r.loginLocation?.label ||
-                        (r.locationStatus === 'unavailable' ? 'Not recorded' : '—')}
+                      {r.loginLocation ? (
+                        <span className="space-y-0.5 block">
+                          <span className="block text-ink">{r.loginLocation.label || 'Recorded'}</span>
+                          {typeof r.loginLocation.lat === 'number' && typeof r.loginLocation.lng === 'number' && (
+                            <a
+                              className="text-[11px] text-accent hover:underline"
+                              href={`https://www.google.com/maps?q=${r.loginLocation.lat},${r.loginLocation.lng}`}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              Open map · {r.loginLocation.lat.toFixed(5)}, {r.loginLocation.lng.toFixed(5)}
+                            </a>
+                          )}
+                        </span>
+                      ) : r.locationStatus === 'unavailable' ? (
+                        'Not recorded'
+                      ) : (
+                        '—'
+                      )}
                     </td>
                     <td className="p-2.5 sm:p-3 tabular-nums text-xs cell-3d">{fmtClock(r.officeEnterAt)}</td>
                     <td className="p-2.5 sm:p-3 tabular-nums text-xs cell-3d">{fmtClock(r.logoutAt)}</td>

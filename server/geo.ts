@@ -8,22 +8,43 @@ export type GeoPoint = {
 
 const cache = new Map<string, string>();
 
+/** ~1.1 m at equator — avoid city-wide cache collisions. */
 function cacheKey(lat: number, lng: number) {
-  return `${lat.toFixed(3)},${lng.toFixed(3)}`;
+  return `${lat.toFixed(5)},${lng.toFixed(5)}`;
+}
+
+function formatCoords(lat: number, lng: number, accuracy?: number): string {
+  const base = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+  if (typeof accuracy === 'number' && Number.isFinite(accuracy) && accuracy > 0) {
+    return `${base} (±${Math.round(accuracy)}m)`;
+  }
+  return base;
 }
 
 function fromAddress(address: Record<string, string> | undefined, displayName?: string): string {
   if (address) {
+    const streetLine = [address.house_number, address.road || address.pedestrian || address.footway || address.path]
+      .filter(Boolean)
+      .join(' ')
+      .trim();
     const parts = [
-      address.neighbourhood || address.suburb || address.village || address.hamlet,
-      address.city || address.town || address.county,
+      address.amenity || address.building || address.office || address.shop,
+      streetLine || undefined,
+      address.neighbourhood || address.suburb || address.quarter || address.residential,
+      address.city_district || address.district || address.municipality,
+      address.city || address.town || address.village || address.hamlet || address.county,
       address.state,
-      address.country
+      address.postcode
     ].filter((p, i, arr) => Boolean(p) && arr.indexOf(p) === i);
     if (parts.length) return parts.join(', ');
   }
   if (displayName) {
-    return displayName.split(',').slice(0, 3).map((s) => s.trim()).join(', ');
+    return displayName
+      .split(',')
+      .slice(0, 5)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .join(', ');
   }
   return '';
 }
@@ -33,9 +54,10 @@ export async function reverseGeocode(lat: number, lng: number): Promise<string> 
   const cached = cache.get(key);
   if (cached) return cached;
 
-  const url = `https://nominatim.openstreetmap.org/reverse?lat=${encodeURIComponent(String(lat))}&lon=${encodeURIComponent(String(lng))}&format=jsonv2&zoom=16&addressdetails=1`;
+  // zoom=18 asks Nominatim for building/street-level detail (not city-only).
+  const url = `https://nominatim.openstreetmap.org/reverse?lat=${encodeURIComponent(String(lat))}&lon=${encodeURIComponent(String(lng))}&format=jsonv2&zoom=18&addressdetails=1`;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3500);
+  const timer = setTimeout(() => controller.abort(), 5000);
   try {
     const res = await fetch(url, {
       signal: controller.signal,
@@ -84,12 +106,15 @@ export async function withPlaceName(
   ) {
     return null;
   }
-  const label = point.label || (await reverseGeocode(point.lat, point.lng));
+  const place = point.label || (await reverseGeocode(point.lat, point.lng));
+  const coords = formatCoords(point.lat, point.lng, point.accuracy);
+  // Always keep exact coordinates so admins can pinpoint the employee (city-only labels are not enough).
+  const label = place ? `${place} · ${coords}` : coords;
   return {
     lat: point.lat,
     lng: point.lng,
     accuracy: typeof point.accuracy === 'number' && Number.isFinite(point.accuracy) ? point.accuracy : undefined,
     source: point.source,
-    label: label || undefined
+    label
   };
 }

@@ -66,7 +66,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             });
           },
           () => resolve(undefined),
-          { enableHighAccuracy: true, timeout: 5000, maximumAge: 60_000 }
+          { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
         );
       });
 

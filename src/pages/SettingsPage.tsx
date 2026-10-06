@@ -356,7 +356,7 @@ export default function SettingsPage() {
                         toast('Filled from your current position', 'success');
                       },
                       () => toast('Could not read current position', 'error'),
-                      { enableHighAccuracy: true, timeout: 12_000 }
+                      { enableHighAccuracy: true, timeout: 20_000, maximumAge: 0 }
                     );
                   }}
                 >
