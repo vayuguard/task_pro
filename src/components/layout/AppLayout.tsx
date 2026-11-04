@@ -16,6 +16,7 @@ const nav = [
   { to: '/tasks', label: 'My tasks', icon: 'checklist' },
   { to: '/board', label: 'Board', icon: 'view_kanban' },
   { to: '/attendance', label: 'Attendance', icon: 'fingerprint', admin: true },
+  { to: '/leave', label: 'Leave & WFH', icon: 'event_busy' },
   { to: '/timesheet', label: 'Timesheet', icon: 'schedule' },
   { to: '/performance', label: 'Performance', icon: 'monitoring' },
   { to: '/chat', label: 'Chat', icon: 'forum' },

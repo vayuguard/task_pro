@@ -8,6 +8,7 @@ import {
   apiListEmployees,
   apiCreateEmployee,
   apiDeleteEmployee,
+  apiSetEmployeeSalary,
   apiListScheduleExceptions,
   apiCreateScheduleException,
   apiDeleteScheduleException,
@@ -34,7 +35,11 @@ export default function SettingsPage() {
   const isAdmin = session?.role === 'admin';
   const { mode, resolved, setMode } = useTheme();
   const { sidebarCollapsed, toggleSidebar } = useUI();
-  const [employees, setEmployees] = useState<Array<{ id: string; email: string; profile: { name: string } }>>([]);
+  const [employees, setEmployees] = useState<
+    Array<{ id: string; email: string; profile: { name: string }; monthlySalary?: number }>
+  >([]);
+  const [newSalary, setNewSalary] = useState('');
+  const [salaryDrafts, setSalaryDrafts] = useState<Record<string, string>>({});
   const [exceptions, setExceptions] = useState<ScheduleExceptionDto[]>([]);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -88,8 +93,15 @@ export default function SettingsPage() {
 
   const createEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
-    await apiCreateEmployee({ name, email, password, createdBy: session!.email });
+    await apiCreateEmployee({
+      name,
+      email,
+      password,
+      createdBy: session!.email,
+      monthlySalary: Number(newSalary) || 0
+    });
     toast('Employee created', 'success');
+    setNewSalary('');
     setName('');
     setEmail('');
     setPassword('');
@@ -371,6 +383,13 @@ export default function SettingsPage() {
               <Input label="Name" value={name} onChange={(e) => setName(e.target.value)} required />
               <Input label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
               <Input label="Password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={6} />
+              <Input
+                label="Monthly salary (INR)"
+                type="number"
+                min={0}
+                value={newSalary}
+                onChange={(e) => setNewSalary(e.target.value)}
+              />
               <Button type="submit">Create & invite</Button>
             </form>
           </Panel>
@@ -378,8 +397,39 @@ export default function SettingsPage() {
             <h2 className="text-sm font-semibold mb-3">Team ({employees.length})</h2>
             <ul className="divide-y divide-border">
               {employees.map((emp) => (
-                <li key={emp.id} className="flex justify-between py-2 text-sm">
-                  <span>{emp.profile.name} · {emp.email}</span>
+                <li key={emp.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                  <span className="min-w-0 break-all">{emp.profile.name} · {emp.email}</span>
+                  <span className="flex items-center gap-1.5">
+                    <input
+                      className="input !py-1 !px-2 w-28 text-xs"
+                      type="number"
+                      min={0}
+                      aria-label={`Monthly salary for ${emp.profile.name}`}
+                      placeholder="Salary / month"
+                      value={salaryDrafts[emp.id] ?? String(emp.monthlySalary ?? 0)}
+                      onChange={(e) => setSalaryDrafts((d) => ({ ...d, [emp.id]: e.target.value }))}
+                    />
+                    <Button
+                      variant="ghost"
+                      className="text-xs"
+                      onClick={async () => {
+                        try {
+                          await apiSetEmployeeSalary(emp.id, Number(salaryDrafts[emp.id] ?? emp.monthlySalary ?? 0));
+                          toast('Salary saved', 'success');
+                          setSalaryDrafts((d) => {
+                            const { [emp.id]: _removed, ...rest } = d;
+                            void _removed;
+                            return rest;
+                          });
+                          load();
+                        } catch (err) {
+                          toast(err instanceof Error ? err.message : 'Could not save salary', 'error');
+                        }
+                      }}
+                    >
+                      Save
+                    </Button>
+                  </span>
                   <Button variant="ghost" className="text-danger text-xs" onClick={async () => {
                     await apiDeleteEmployee(emp.id);
                     load();

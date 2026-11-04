@@ -15,7 +15,9 @@ type Filter = 'all' | 'Paused' | TaskStatus;
 
 const filters: Filter[] = ['all', 'To Do', 'In Progress', 'Paused', 'Review', 'Done'];
 
-function dueChip(dueDate: string, now: number) {
+function dueChip(dueDate: string, now: number, status: TaskStatus) {
+  // Completed work is never overdue — "Done" already means the deadline no longer applies.
+  if (status === 'Done') return null;
   const d = new Date(dueDate);
   if (Number.isNaN(d.getTime()) || dueDate === 'No due date') return null;
   const days = Math.round((startOfIstDay(d.getTime()) - startOfIstDay(now)) / 86_400_000);
@@ -142,7 +144,7 @@ export default function TasksPage() {
       ) : (
         <div className="space-y-2">
           {displayTasks.map((t) => {
-            const due = dueChip(t.dueDate, nowMs);
+            const due = dueChip(t.dueDate, nowMs, t.status);
             const spent = getTaskHours(t);
             const ratio =
               t.timeEstimated > 0 ? `${spent.toFixed(1)}h / ${t.timeEstimated.toFixed(1)}h` : `${spent.toFixed(1)}h`;

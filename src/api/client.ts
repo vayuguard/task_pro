@@ -428,7 +428,7 @@ export async function apiReactToMessage(
 
 export async function apiListEmployees(): Promise<{
   ok: true;
-  employees: Array<{ id: string; email: string; role: string; profile: User }>;
+  employees: Array<{ id: string; email: string; role: string; profile: User; monthlySalary?: number }>;
 }> {
   return request('/employees');
 }
@@ -439,6 +439,7 @@ export async function apiCreateEmployee(payload: {
   password: string;
   jobTitle?: string;
   createdBy?: string;
+  monthlySalary?: number;
 }): Promise<{
   ok: true;
   employee: { id: string; email: string; role: string; profile: User };
@@ -481,4 +482,151 @@ export async function apiCreateScheduleException(payload: {
 
 export async function apiDeleteScheduleException(id: string): Promise<{ ok: true }> {
   return request(`/schedule-exceptions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+// ---------- Leave / WFH / monthly attendance & salary ----------
+export type LeaveType = 'CL' | 'SL' | 'LEAVE' | 'WFH';
+export type LeaveStatus = 'pending' | 'approved' | 'rejected';
+
+export interface LeaveRequestDto {
+  id: string;
+  email: string;
+  name: string;
+  type: LeaveType;
+  fromDate: string;
+  toDate: string;
+  reason: string;
+  status: LeaveStatus;
+  grantedByAdmin: boolean;
+  requestedBy: string;
+  decidedBy?: string;
+  decidedAt?: string | null;
+  decisionNote?: string;
+  createdAt: string;
+}
+
+export interface MonthDayDto {
+  date: string;
+  status: string;
+  label: string;
+  loginAt: string | null;
+  loginLocation: string | null;
+  officeEnterAt: string | null;
+  officeLeaveAt: string | null;
+  logoutAt: string | null;
+  note: string;
+}
+
+export interface MonthResultDto {
+  email: string;
+  name: string;
+  monthlySalary: number;
+  month: string;
+  workingDays: number;
+  counts: {
+    present: number;
+    halfDay: number;
+    wfh: number;
+    cl: number;
+    sl: number;
+    adminLeave: number;
+    unpaidLeave: number;
+    absent: number;
+    holidays: number;
+    upcoming: number;
+  };
+  paidDays: number;
+  deductedDays: number;
+  perDaySalary: number;
+  deduction: number;
+  payable: number;
+  quota: { clAllowed: number; slAllowed: number; clUsed: number; slUsed: number; clLeft: number; slLeft: number };
+  days: MonthDayDto[];
+}
+
+export async function apiListLeaveRequests(params?: {
+  month?: string;
+  status?: LeaveStatus;
+  email?: string;
+}): Promise<{ ok: true; requests: LeaveRequestDto[] }> {
+  const qs = new URLSearchParams();
+  if (params?.month) qs.set('month', params.month);
+  if (params?.status) qs.set('status', params.status);
+  if (params?.email) qs.set('email', params.email);
+  const q = qs.toString();
+  return request(`/leave-requests${q ? `?${q}` : ''}`);
+}
+
+export async function apiCreateLeaveRequest(payload: {
+  type: LeaveType;
+  fromDate: string;
+  toDate: string;
+  reason?: string;
+  email?: string;
+}): Promise<{ ok: true; request: LeaveRequestDto; warning?: string }> {
+  return request('/leave-requests', { method: 'POST', body: JSON.stringify(payload) });
+}
+
+export async function apiDecideLeaveRequest(
+  id: string,
+  decision: 'approved' | 'rejected',
+  note?: string
+): Promise<{ ok: true }> {
+  return request(`/leave-requests/${encodeURIComponent(id)}/decision`, {
+    method: 'POST',
+    body: JSON.stringify({ decision, note })
+  });
+}
+
+export async function apiDeleteLeaveRequest(id: string): Promise<{ ok: true }> {
+  return request(`/leave-requests/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export async function apiGetAttendanceSummary(
+  month?: string,
+  email?: string
+): Promise<{
+  ok: true;
+  month: string;
+  label: string;
+  employees: MonthResultDto[];
+  totals?: { salary: number; deduction: number; payable: number };
+}> {
+  const qs = new URLSearchParams();
+  if (month) qs.set('month', month);
+  if (email) qs.set('email', email);
+  const q = qs.toString();
+  return request(`/attendance/summary${q ? `?${q}` : ''}`);
+}
+
+export async function apiSetEmployeeSalary(employeeId: string, monthlySalary: number): Promise<{ ok: true }> {
+  return request(`/employees/${encodeURIComponent(employeeId)}/salary`, {
+    method: 'PUT',
+    body: JSON.stringify({ monthlySalary })
+  });
+}
+
+export async function apiDownloadAttendanceReport(month: string): Promise<void> {
+  const res = await fetch(`${API}/attendance/report.xlsx?month=${encodeURIComponent(month)}`, {
+    credentials: 'include'
+  });
+  if (!res.ok) {
+    let message = `Download failed (${res.status})`;
+    try {
+      const data = await res.json();
+      if (data?.error) message = data.error;
+    } catch {
+      /* not json */
+    }
+    throw new Error(message);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `attendance-salary-${month}.xlsx`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }

@@ -28,7 +28,8 @@ function epochFromActivityId(id?: string) {
   return Number.isFinite(ms) ? ms : 0;
 }
 
-function dueLabel(iso: string, now: number) {
+function dueLabel(iso: string, now: number, status?: TaskStatus) {
+  if (status === 'Done') return { text: 'Completed', overdue: false };
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return { text: 'No due date', overdue: false };
   const dueDay = startOfIstDay(d.getTime());
@@ -40,7 +41,8 @@ function dueLabel(iso: string, now: number) {
   return { text: `Due in ${days}d`, overdue: false };
 }
 
-function isOverdue(dueDate: string, now: number) {
+function isOverdue(dueDate: string, now: number, status?: TaskStatus) {
+  if (status === 'Done') return false;
   const d = new Date(dueDate);
   if (Number.isNaN(d.getTime())) return false;
   return startOfIstDay(d.getTime()) < startOfIstDay(now);
@@ -58,7 +60,7 @@ export default function HomePage() {
     const open = visibleTasks.filter((t) => t.status !== 'Done');
     const done = visibleTasks.filter((t) => t.status === 'Done');
     const inProgress = visibleTasks.filter((t) => t.status === 'In Progress' && !t.timerPaused);
-    const overdue = open.filter((t) => isOverdue(t.dueDate, nowMs));
+    const overdue = open.filter((t) => isOverdue(t.dueDate, nowMs, t.status));
     return { open, done, inProgress, overdue };
   }, [visibleTasks, nowMs]);
 
@@ -232,7 +234,7 @@ export default function HomePage() {
             <div className="space-y-2">
               <AnimatePresence initial={false}>
                 {dueSoon.map((t, i) => {
-                  const due = dueLabel(t.dueDate, nowMs);
+                  const due = dueLabel(t.dueDate, nowMs, t.status);
                   return (
                     <motion.div
                       key={t.id}

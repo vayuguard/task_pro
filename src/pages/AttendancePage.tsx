@@ -6,6 +6,7 @@ import { PageHeader, Panel } from '../components/ui/Panel';
 import { PageLoading } from '../components/ui/Skeleton';
 import { DateCalendar } from '../components/ui/DateCalendar';
 import { formatTimeIST } from '../utils/time';
+import { MonthlySummary } from '../components/attendance/MonthlySummary';
 
 type AttendanceRow = {
   id: string;
@@ -36,6 +37,7 @@ export default function AttendancePage() {
   const [employeeFilter, setEmployeeFilter] = useState('all');
   const [dayFilter, setDayFilter] = useState('all');
   const [calendarOpen, setCalendarOpen] = useState(false);
+  const [tab, setTab] = useState<'daily' | 'monthly'>('daily');
   const popRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -91,6 +93,29 @@ export default function AttendancePage() {
       />
       {error && <p className="text-sm text-danger">{error}</p>}
 
+      <div className="flex gap-2" role="tablist">
+        {(
+          [
+            ['daily', 'Daily log'],
+            ['monthly', 'Monthly summary & salary']
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={tab === id}
+            className={`btn ${tab === id ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setTab(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'monthly' && <MonthlySummary />}
+
+      {tab === 'daily' && (<>
       <div className="flex flex-wrap gap-3 items-end">
         <label className="block text-xs font-semibold text-ink-muted w-full sm:w-64">
           Employee
@@ -203,6 +228,7 @@ export default function AttendancePage() {
           </div>
         )}
       </Panel>
+      </>)}
     </div>
   );
 }

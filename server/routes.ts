@@ -24,6 +24,7 @@ import {
   istDayBounds
 } from './istTime.ts';
 import { enforceWorkdayEndLogout } from './workday.ts';
+import { registerAttendanceRoutes } from './attendanceRoutes.ts';
 
 function stripMongoId<T extends Record<string, unknown>>(doc: T | null): Omit<T, '_id'> | null {
   if (!doc) return null;
@@ -426,12 +427,13 @@ export function createApiRouter(): Router {
 
   router.post('/employees', requireAuth, requireAdmin, async (req: AuthedRequest, res: Response) => {
     try {
-      const { name, email, password, jobTitle, createdBy } = req.body as {
+      const { name, email, password, jobTitle, createdBy, monthlySalary } = req.body as {
         name?: string;
         email?: string;
         password?: string;
         jobTitle?: string;
         createdBy?: string;
+        monthlySalary?: number | string;
       };
 
       if (!name?.trim() || !email?.trim() || !password?.trim()) {
@@ -469,6 +471,7 @@ export function createApiRouter(): Router {
         role: 'employee' as const,
         mfaRequired: false,
         profile,
+        monthlySalary: Math.max(0, Number(monthlySalary) || 0),
         createdAt: new Date(),
         createdBy: createdBy || 'admin'
       };
@@ -1845,6 +1848,8 @@ export function createApiRouter(): Router {
       res.status(500).json({ ok: false, error: String(err) });
     }
   });
+
+  registerAttendanceRoutes(router);
 
   return router;
 }
