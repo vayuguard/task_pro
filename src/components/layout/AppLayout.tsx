@@ -37,7 +37,7 @@ export const AppLayout = memo(function AppLayout() {
   const [search, setSearch] = useState('');
   const [notifyOpen, setNotifyOpen] = useState(false);
   const [notes, setNotes] = useState<Array<{ id: string; tone: string; title: string; body: string; href: string }>>([]);
-  const { resolved, toggle } = useTheme();
+  const { resolved, toggle, uiTheme } = useTheme();
   const {
     paletteOpen,
     setPaletteOpen,
@@ -131,7 +131,17 @@ export const AppLayout = memo(function AppLayout() {
             {!sidebarCollapsed && (
               <div className="min-w-0 leading-tight">
                 <p className="font-display text-xl font-semibold tracking-tight truncate">VayuDesk</p>
-                <p className="text-xs sidebar-muted mt-0.5">by Vayuguard</p>
+                <p className="text-xs sidebar-muted mt-0.5 truncate">
+                  {uiTheme === 'executive'
+                    ? 'Executive'
+                    : uiTheme === 'developer'
+                      ? 'Developer'
+                      : uiTheme === 'designer'
+                        ? 'Creative'
+                        : uiTheme === 'sales'
+                          ? 'Sales'
+                          : 'by Vayuguard'}
+                </p>
               </div>
             )}
           </div>

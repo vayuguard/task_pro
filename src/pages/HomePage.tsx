@@ -13,6 +13,8 @@ import { getTaskHours } from '../utils/taskDisplay';
 import { ProgressBar, ProgressRing } from '../components/ui/Progress';
 import { formatLongDateIST, startOfIstDay } from '../utils/time';
 import type { TaskStatus } from '../types';
+import { useTheme } from '../context/ThemeContext';
+import { getThemePack } from '../theme/packs';
 
 const STATUS_ORDER: TaskStatus[] = ['To Do', 'In Progress', 'Review', 'Done'];
 const STATUS_TONE: Record<TaskStatus, 'neutral' | 'accent' | 'info' | 'success'> = {
@@ -52,6 +54,8 @@ export default function HomePage() {
   const { session } = useAuth();
   const { visibleTasks, loading, teamMembers } = useData();
   const { openCreateTask } = useUI();
+  const { uiTheme } = useTheme();
+  const pack = getThemePack(uiTheme);
   const isAdmin = session?.role === 'admin';
 
   const nowMs = Date.now();
@@ -151,23 +155,59 @@ export default function HomePage() {
   const donePct = visibleTasks.length ? Math.round((done.length / visibleTasks.length) * 100) : 0;
   const loggedHours = visibleTasks.reduce((sum, t) => sum + getTaskHours(t), 0);
   const focusTask = inProgress[0] || null;
+  const paused = visibleTasks.filter((t) => t.status === 'In Progress' && t.timerPaused);
+  const review = visibleTasks.filter((t) => t.status === 'Review');
 
-  return (
-    <div className="space-y-6">
-      <PageHeader
-        eyebrow={formatLongDateIST()}
-        title={isAdmin ? 'Team dashboard' : `Hi, ${session?.profile.name.split(' ')[0] ?? 'there'}`}
-        subtitle={
-          isAdmin
+  const headerByTheme = (() => {
+    switch (uiTheme) {
+      case 'developer':
+        return {
+          title: isAdmin ? 'Engineering overview' : 'Dev workspace',
+          subtitle: `${inProgress.length} in progress · ${paused.length} paused · ${review.length} in review`
+        };
+      case 'designer':
+        return {
+          title: isAdmin ? 'Creative studio' : 'Design workspace',
+          subtitle: `${open.length} open briefs · ${done.length} shipped · ${loggedHours.toFixed(0)}h logged`
+        };
+      case 'sales':
+        return {
+          title: isAdmin ? 'Pipeline dashboard' : 'My targets today',
+          subtitle: `${overdue.length} urgent · ${dueSoon.length} due soon · ${done.length} closed`
+        };
+      case 'executive':
+        return {
+          title: 'Executive overview',
+          subtitle: `${teamMembers.length} people · ${visibleTasks.length} tasks · ${donePct}% complete`
+        };
+      default:
+        return {
+          title: isAdmin ? 'Team dashboard' : `Hi, ${session?.profile.name.split(' ')[0] ?? 'there'}`,
+          subtitle: isAdmin
             ? `${teamMembers.length} team members · ${visibleTasks.length} tasks · Sunday weekly off`
             : `${open.length} open · ${inProgress.length} in motion · ${overdue.length} overdue`
-        }
+        };
+    }
+  })();
+
+  return (
+    <div className="space-y-6" style={{ gap: 'var(--density-gap)' }}>
+      <PageHeader
+        eyebrow={`${formatLongDateIST()} · ${pack.shortLabel}`}
+        title={headerByTheme.title}
+        subtitle={headerByTheme.subtitle}
         action={
           <>
-            {isAdmin && (
+            {(isAdmin || uiTheme === 'executive' || uiTheme === 'admin') && (
               <Link to="/attendance" className="btn btn-secondary px-4 py-2.5 hidden sm:inline-flex">
                 <span className="material-symbols-outlined text-[18px]">fingerprint</span>
                 Attendance
+              </Link>
+            )}
+            {(uiTheme === 'developer' || uiTheme === 'designer') && (
+              <Link to="/board" className="btn btn-secondary px-4 py-2.5 hidden sm:inline-flex">
+                <span className="material-symbols-outlined text-[18px]">view_kanban</span>
+                Board
               </Link>
             )}
             <Link to="/tasks" className="btn btn-secondary px-4 py-2.5 hidden sm:inline-flex">
@@ -180,6 +220,34 @@ export default function HomePage() {
           </>
         }
       />
+
+      {uiTheme === 'sales' && (
+        <div className="panel p-4 grid sm:grid-cols-3 gap-3">
+          <div>
+            <p className="text-[11px] font-bold uppercase text-ink-muted">Urgent</p>
+            <p className="text-2xl font-bold text-danger tabular-nums">{overdue.length}</p>
+          </div>
+          <div>
+            <p className="text-[11px] font-bold uppercase text-ink-muted">Due soon</p>
+            <p className="text-2xl font-bold text-warning tabular-nums">{dueSoon.length}</p>
+          </div>
+          <div>
+            <p className="text-[11px] font-bold uppercase text-ink-muted">Closed</p>
+            <p className="text-2xl font-bold text-success tabular-nums">{done.length}</p>
+          </div>
+        </div>
+      )}
+
+      {uiTheme === 'developer' && paused.length > 0 && (
+        <div className="panel p-3 text-sm flex flex-wrap items-center justify-between gap-2 border-warning/30">
+          <span className="text-ink">
+            <span className="font-semibold text-warning">{paused.length} paused</span> — resume to keep flow.
+          </span>
+          <Link to="/board" className="text-accent text-xs font-semibold hover:underline">
+            Open board
+          </Link>
+        </div>
+      )}
 
       {focusTask && (
         <motion.div

@@ -56,6 +56,9 @@ export function sessionToClient(session: ServerSession) {
     role: session.role,
     profile: session.profile,
     mfaVerified: session.mfaVerified,
-    loginAt: session.createdAt.toISOString()
+    loginAt: session.createdAt.toISOString(),
+    uiTheme: session.uiTheme || 'admin',
+    workProfile: session.workProfile || session.uiTheme || 'admin',
+    themeMode: session.themeMode || 'system'
   };
 }

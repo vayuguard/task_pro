@@ -21,22 +21,40 @@ import {
   apiCreateReminder,
   apiDeleteReminder,
   apiDismissReminder,
+  apiUpdatePreferences,
+  apiSetEmployeeTheme,
   type ScheduleExceptionDto,
   type ReminderDto
 } from '../api/client';
 import { PageHeader, Panel } from '../components/ui/Panel';
 import { Input } from '../components/ui/Input';
 import { Button } from '../components/ui/Button';
+import { ThemeLivePreview, ThemePicker } from '../components/theme/ThemePicker';
+import {
+  THEME_PACKS,
+  getThemePack,
+  jobTitleForProfile,
+  recommendedThemeForProfile,
+  type UiThemeId,
+  type WorkProfileId
+} from '../theme/packs';
 
 export default function SettingsPage() {
-  const { session } = useAuth();
+  const { session, applySession } = useAuth();
   const { reload, holidays } = useData();
   const { toast } = useToast();
   const isAdmin = session?.role === 'admin';
-  const { mode, resolved, setMode } = useTheme();
+  const { mode, resolved, setMode, uiTheme, setUiTheme } = useTheme();
   const { sidebarCollapsed, toggleSidebar } = useUI();
   const [employees, setEmployees] = useState<
-    Array<{ id: string; email: string; profile: { name: string }; monthlySalary?: number }>
+    Array<{
+      id: string;
+      email: string;
+      profile: { name: string };
+      monthlySalary?: number;
+      uiTheme?: string;
+      workProfile?: string;
+    }>
   >([]);
   const [newSalary, setNewSalary] = useState('');
   const [salaryDrafts, setSalaryDrafts] = useState<Record<string, string>>({});
@@ -44,6 +62,8 @@ export default function SettingsPage() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [newWorkProfile, setNewWorkProfile] = useState<WorkProfileId>('developer');
+  const [newUiTheme, setNewUiTheme] = useState<UiThemeId>('developer');
   const [exEmail, setExEmail] = useState('');
   const [exStart, setExStart] = useState(9);
   const [exEnd, setExEnd] = useState(19);
@@ -98,13 +118,18 @@ export default function SettingsPage() {
       email,
       password,
       createdBy: session!.email,
-      monthlySalary: Number(newSalary) || 0
+      monthlySalary: Number(newSalary) || 0,
+      workProfile: newWorkProfile,
+      uiTheme: newUiTheme,
+      jobTitle: jobTitleForProfile(newWorkProfile)
     });
     toast('Employee created', 'success');
     setNewSalary('');
     setName('');
     setEmail('');
     setPassword('');
+    setNewWorkProfile('developer');
+    setNewUiTheme('developer');
     load();
     reload();
   };
@@ -276,28 +301,54 @@ export default function SettingsPage() {
         <h2 className="text-sm font-semibold mb-4">Preferences</h2>
         <div className="space-y-5">
           <div>
-            <p className="text-xs font-semibold text-ink-muted mb-2">Theme</p>
+            <p className="text-xs font-semibold text-ink-muted mb-2">Work-profile theme</p>
+            <p className="text-xs text-ink-faint mb-3">
+              Current: {getThemePack(uiTheme).label}. Changes apply immediately and sync to your account.
+            </p>
+            <ThemePicker
+              value={uiTheme}
+              onChange={async (id) => {
+                setUiTheme(id);
+                try {
+                  const res = await apiUpdatePreferences({ uiTheme: id });
+                  applySession(res.session);
+                  toast('Theme saved', 'success');
+                } catch (err) {
+                  toast(err instanceof Error ? err.message : 'Could not save theme', 'error');
+                }
+              }}
+            />
+          </div>
+
+          <div>
+            <p className="text-xs font-semibold text-ink-muted mb-2">Light / dark</p>
             <div className="flex items-center gap-3 flex-wrap">
               <select
                 className="input w-auto py-2 px-3"
                 value={mode}
-                onChange={(e) => setMode(e.target.value as typeof mode)}
+                onChange={async (e) => {
+                  const next = e.target.value as typeof mode;
+                  setMode(next);
+                  try {
+                    const res = await apiUpdatePreferences({ themeMode: next });
+                    applySession(res.session);
+                  } catch {
+                    /* local mode still applied */
+                  }
+                }}
                 aria-label="Theme mode"
               >
                 <option value="system">System</option>
                 <option value="light">Light</option>
                 <option value="dark">Dark</option>
               </select>
-              <span className="text-xs text-ink-faint">
-                Resolved: {resolved}
-              </span>
+              <span className="text-xs text-ink-faint">Resolved: {resolved}</span>
             </div>
           </div>
 
           <div>
             <p className="text-xs font-semibold text-ink-muted mb-2">Sidebar</p>
-            <Button variant="ghost" onClick={toggleSidebar} icon={sidebarCollapsed ? 'chevron_right' : 'chevron_left'}>
-              {sidebarCollapsed ? 'Expand' : 'Collapse'}
+            <Button variant="ghost" onClick={toggleSidebar} icon={sidebarCollapsed ? 'chevron_right' : 'chevron_left'}>              {sidebarCollapsed ? 'Expand' : 'Collapse'}
             </Button>
           </div>
 
@@ -379,7 +430,7 @@ export default function SettingsPage() {
           </Panel>
           <Panel>
             <h2 className="text-sm font-semibold mb-4">Add employee</h2>
-            <form onSubmit={createEmployee} className="space-y-3">
+            <form onSubmit={createEmployee} className="space-y-4">
               <Input label="Name" value={name} onChange={(e) => setName(e.target.value)} required />
               <Input label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
               <Input label="Password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={6} />
@@ -390,6 +441,31 @@ export default function SettingsPage() {
                 value={newSalary}
                 onChange={(e) => setNewSalary(e.target.value)}
               />
+              <label className="block text-xs font-semibold text-ink-muted">
+                Work profile
+                <select
+                  className="input mt-1.5"
+                  value={newWorkProfile}
+                  onChange={(e) => {
+                    const profile = e.target.value as WorkProfileId;
+                    setNewWorkProfile(profile);
+                    setNewUiTheme(recommendedThemeForProfile(profile));
+                  }}
+                >
+                  {THEME_PACKS.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label} — {p.recommendedFor}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div>
+                <p className="text-xs font-semibold text-ink-muted mb-2">UI theme</p>
+                <ThemePicker compact value={newUiTheme} onChange={setNewUiTheme} />
+                <div className="mt-3">
+                  <ThemeLivePreview themeId={newUiTheme} />
+                </div>
+              </div>
               <Button type="submit">Create & invite</Button>
             </form>
           </Panel>
@@ -397,9 +473,35 @@ export default function SettingsPage() {
             <h2 className="text-sm font-semibold mb-3">Team ({employees.length})</h2>
             <ul className="divide-y divide-border">
               {employees.map((emp) => (
-                <li key={emp.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-                  <span className="min-w-0 break-all">{emp.profile.name} · {emp.email}</span>
-                  <span className="flex items-center gap-1.5">
+                <li key={emp.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm border-b border-border last:border-0">
+                  <span className="min-w-0 break-all">
+                    {emp.profile.name} · {emp.email}
+                    <span className="block text-[11px] text-ink-faint">
+                      Theme: {getThemePack(emp.uiTheme).label}
+                    </span>
+                  </span>
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <select
+                      className="input !py-1 !px-2 text-xs w-auto"
+                      aria-label={`Theme for ${emp.profile.name}`}
+                      value={emp.uiTheme || 'admin'}
+                      onChange={async (e) => {
+                        const next = e.target.value as UiThemeId;
+                        try {
+                          await apiSetEmployeeTheme(emp.id, { uiTheme: next, workProfile: next });
+                          toast('Employee theme updated', 'success');
+                          load();
+                        } catch (err) {
+                          toast(err instanceof Error ? err.message : 'Could not update theme', 'error');
+                        }
+                      }}
+                    >
+                      {THEME_PACKS.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.shortLabel}
+                        </option>
+                      ))}
+                    </select>
                     <input
                       className="input !py-1 !px-2 w-28 text-xs"
                       type="number"
@@ -429,14 +531,18 @@ export default function SettingsPage() {
                     >
                       Save
                     </Button>
+                    <Button
+                      variant="ghost"
+                      className="text-danger text-xs"
+                      onClick={async () => {
+                        await apiDeleteEmployee(emp.id);
+                        load();
+                        reload();
+                      }}
+                    >
+                      Remove
+                    </Button>
                   </span>
-                  <Button variant="ghost" className="text-danger text-xs" onClick={async () => {
-                    await apiDeleteEmployee(emp.id);
-                    load();
-                    reload();
-                  }}>
-                    Remove
-                  </Button>
                 </li>
               ))}
             </ul>

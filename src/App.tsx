@@ -19,6 +19,7 @@ import TimesheetPage from './pages/TimesheetPage';
 import ActivityPage from './pages/ActivityPage';
 import AttendancePage from './pages/AttendancePage';
 import LeavePage from './pages/LeavePage';
+import { ThemeSessionHydrator } from './components/theme/ThemeSessionHydrator';
 
 function AppRoutes() {
   return (
@@ -54,6 +55,7 @@ export default function App() {
     <BrowserRouter>
       <AuthProvider>
         <ThemeProvider>
+          <ThemeSessionHydrator />
           <ToastProvider>
             <DataProvider>
               <UIProvider>

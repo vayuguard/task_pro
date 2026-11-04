@@ -36,7 +36,10 @@ export async function seedDatabase(db: Db, force = false): Promise<void> {
           password: hashPassword(admin.password),
           role: admin.role,
           mfaRequired: admin.mfaRequired,
-          profile: admin.profile
+          profile: admin.profile,
+          workProfile: 'executive',
+          uiTheme: 'executive',
+          themeMode: 'system'
         }
       }
     );
@@ -107,6 +110,9 @@ export async function seedDatabase(db: Db, force = false): Promise<void> {
     role: admin.role,
     mfaRequired: admin.mfaRequired,
     profile: admin.profile,
+    workProfile: 'executive',
+    uiTheme: 'executive',
+    themeMode: 'system',
     createdAt: new Date()
   });
 

@@ -25,6 +25,7 @@ import {
 } from './istTime.ts';
 import { enforceWorkdayEndLogout } from './workday.ts';
 import { registerAttendanceRoutes } from './attendanceRoutes.ts';
+import { isUiThemeId, jobTitleForProfile, normalizeThemeMode, normalizeUiTheme } from './uiTheme.ts';
 
 function stripMongoId<T extends Record<string, unknown>>(doc: T | null): Omit<T, '_id'> | null {
   if (!doc) return null;
@@ -177,12 +178,19 @@ export function createApiRouter(): Router {
         { $set: { lastLoginAt: now, lastLoginIp: loginIp } }
       );
 
+      const uiTheme = normalizeUiTheme(account.uiTheme, role === 'admin' ? 'executive' : 'admin');
+      const workProfile = normalizeUiTheme(account.workProfile, uiTheme);
+      const themeMode = normalizeThemeMode(account.themeMode) || 'system';
+
       const serverSession = await createSession(res, {
         userId: account.id as string,
         email: account.email as string,
         role,
         profile: account.profile as { name: string; email?: string; avatar: string; role?: string },
         mfaVerified: !(account.mfaRequired as boolean),
+        uiTheme,
+        workProfile,
+        themeMode,
         loginLat:
           typeof location?.lat === 'number' && Number.isFinite(location.lat) ? location.lat : undefined,
         loginLng:
@@ -272,12 +280,17 @@ export function createApiRouter(): Router {
         return;
       }
 
+      const mfaRole = account.role as 'admin' | 'employee';
+      const mfaUiTheme = normalizeUiTheme(account.uiTheme, mfaRole === 'admin' ? 'executive' : 'admin');
       const session = await createSession(res, {
         userId: account.id as string,
         email: account.email as string,
-        role: account.role as 'admin' | 'employee',
+        role: mfaRole,
         profile: account.profile as { name: string; email?: string; avatar: string; role?: string },
-        mfaVerified: true
+        mfaVerified: true,
+        uiTheme: mfaUiTheme,
+        workProfile: normalizeUiTheme(account.workProfile, mfaUiTheme),
+        themeMode: normalizeThemeMode(account.themeMode) || 'system'
       });
       const track = await issueDeviceTrackToken({
         userId: account.id as string,
@@ -361,7 +374,73 @@ export function createApiRouter(): Router {
   });
 
   router.get('/auth/me', requireAuth, async (req: AuthedRequest, res) => {
-    res.json({ ok: true, session: sessionToClient(req.session!) });
+    try {
+      const session = req.session!;
+      const user = await getDb().collection('users').findOne({ id: session.userId });
+      if (user) {
+        const uiTheme = normalizeUiTheme(user.uiTheme, session.role === 'admin' ? 'executive' : 'admin');
+        session.uiTheme = uiTheme;
+        session.workProfile = normalizeUiTheme(user.workProfile, uiTheme);
+        session.themeMode = normalizeThemeMode(user.themeMode) || 'system';
+        if (user.profile) session.profile = user.profile as typeof session.profile;
+      }
+      res.json({ ok: true, session: sessionToClient(session) });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err) });
+    }
+  });
+
+  router.put('/auth/preferences', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const session = req.session!;
+      const body = req.body as { uiTheme?: string; themeMode?: string; workProfile?: string };
+      const patch: Record<string, unknown> = {};
+      if (body.uiTheme != null) {
+        if (!isUiThemeId(body.uiTheme)) {
+          res.status(400).json({ ok: false, error: 'Invalid theme.' });
+          return;
+        }
+        patch.uiTheme = body.uiTheme;
+      }
+      if (body.workProfile != null) {
+        if (!isUiThemeId(body.workProfile)) {
+          res.status(400).json({ ok: false, error: 'Invalid work profile.' });
+          return;
+        }
+        patch.workProfile = body.workProfile;
+      }
+      if (body.themeMode != null) {
+        const mode = normalizeThemeMode(body.themeMode);
+        if (!mode) {
+          res.status(400).json({ ok: false, error: 'Invalid theme mode.' });
+          return;
+        }
+        patch.themeMode = mode;
+      }
+      if (Object.keys(patch).length === 0) {
+        res.status(400).json({ ok: false, error: 'Nothing to update.' });
+        return;
+      }
+      await getDb().collection('users').updateOne({ id: session.userId }, { $set: patch });
+      if (patch.uiTheme) session.uiTheme = patch.uiTheme as typeof session.uiTheme;
+      if (patch.workProfile) session.workProfile = patch.workProfile as typeof session.workProfile;
+      if (patch.themeMode) session.themeMode = patch.themeMode as typeof session.themeMode;
+      await getDb()
+        .collection('sessions')
+        .updateOne(
+          { id: session.id },
+          {
+            $set: {
+              ...(patch.uiTheme ? { uiTheme: patch.uiTheme } : {}),
+              ...(patch.workProfile ? { workProfile: patch.workProfile } : {}),
+              ...(patch.themeMode ? { themeMode: patch.themeMode } : {})
+            }
+          }
+        );
+      res.json({ ok: true, session: sessionToClient(session) });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err) });
+    }
   });
 
   router.get('/bootstrap', requireAuth, async (req: AuthedRequest, res) => {
@@ -427,13 +506,15 @@ export function createApiRouter(): Router {
 
   router.post('/employees', requireAuth, requireAdmin, async (req: AuthedRequest, res: Response) => {
     try {
-      const { name, email, password, jobTitle, createdBy, monthlySalary } = req.body as {
+      const { name, email, password, jobTitle, createdBy, monthlySalary, workProfile, uiTheme } = req.body as {
         name?: string;
         email?: string;
         password?: string;
         jobTitle?: string;
         createdBy?: string;
         monthlySalary?: number | string;
+        workProfile?: string;
+        uiTheme?: string;
       };
 
       if (!name?.trim() || !email?.trim() || !password?.trim()) {
@@ -456,7 +537,9 @@ export function createApiRouter(): Router {
       }
 
       const employeeId = `emp-${Date.now()}`;
-      const title = jobTitle?.trim() || 'Employee';
+      const profileId = normalizeUiTheme(workProfile || uiTheme, 'admin');
+      const themeId = normalizeUiTheme(uiTheme || workProfile, profileId);
+      const title = jobTitle?.trim() || jobTitleForProfile(profileId);
       const profile = {
         name: name.trim(),
         email: emailNorm,
@@ -472,6 +555,9 @@ export function createApiRouter(): Router {
         mfaRequired: false,
         profile,
         monthlySalary: Math.max(0, Number(monthlySalary) || 0),
+        workProfile: profileId,
+        uiTheme: themeId,
+        themeMode: 'system' as const,
         createdAt: new Date(),
         createdBy: createdBy || 'admin'
       };
@@ -523,6 +609,8 @@ export function createApiRouter(): Router {
           email: emailNorm,
           role: 'employee',
           profile,
+          workProfile: profileId,
+          uiTheme: themeId,
           createdAt: userDoc.createdAt
         },
         emailDelivery: {
@@ -531,6 +619,50 @@ export function createApiRouter(): Router {
           preview: mailResult.mode === 'console' ? mailResult.preview : undefined
         }
       });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err) });
+    }
+  });
+
+  router.put('/employees/:id/theme', requireAuth, requireAdmin, async (req: AuthedRequest, res: Response) => {
+    try {
+      const body = req.body as { uiTheme?: string; workProfile?: string; themeMode?: string };
+      const patch: Record<string, unknown> = {};
+      if (body.uiTheme != null) {
+        if (!isUiThemeId(body.uiTheme)) {
+          res.status(400).json({ ok: false, error: 'Invalid theme.' });
+          return;
+        }
+        patch.uiTheme = body.uiTheme;
+      }
+      if (body.workProfile != null) {
+        if (!isUiThemeId(body.workProfile)) {
+          res.status(400).json({ ok: false, error: 'Invalid work profile.' });
+          return;
+        }
+        patch.workProfile = body.workProfile;
+      }
+      if (body.themeMode != null) {
+        const mode = normalizeThemeMode(body.themeMode);
+        if (!mode) {
+          res.status(400).json({ ok: false, error: 'Invalid theme mode.' });
+          return;
+        }
+        patch.themeMode = mode;
+      }
+      if (!Object.keys(patch).length) {
+        res.status(400).json({ ok: false, error: 'Nothing to update.' });
+        return;
+      }
+      const result = await getDb()
+        .collection('users')
+        .updateOne({ id: req.params.id, role: 'employee' }, { $set: patch });
+      if (!result.matchedCount) {
+        res.status(404).json({ ok: false, error: 'Employee not found.' });
+        return;
+      }
+      await getDb().collection('sessions').updateMany({ userId: req.params.id }, { $set: patch });
+      res.json({ ok: true, ...patch });
     } catch (err) {
       res.status(500).json({ ok: false, error: String(err) });
     }

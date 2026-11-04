@@ -14,6 +14,10 @@ export interface ServerSession {
   mfaVerified: boolean;
   createdAt: Date;
   expiresAt: Date;
+  /** Work-profile UI theme pack */
+  uiTheme?: 'developer' | 'designer' | 'sales' | 'admin' | 'executive';
+  workProfile?: 'developer' | 'designer' | 'sales' | 'admin' | 'executive';
+  themeMode?: 'light' | 'dark' | 'system';
   loginIp?: string;
   loginCity?: string;
   loginRegion?: string;

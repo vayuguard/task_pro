@@ -14,6 +14,8 @@ interface AuthContextValue {
   ) => Promise<{ ok: true; mfaRequired: boolean } | { ok: false; error: string }>;
   verifyMfa: (code: string) => Promise<{ ok: true } | { ok: false; error: string }>;
   logout: () => void;
+  /** Replace the in-memory session (e.g. after preferences update). */
+  applySession: (next: AuthSession) => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -50,6 +52,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [session?.email]);
 
+  const applySession = useCallback((next: AuthSession) => {
+    setSession(next);
+  }, []);
+
   const logout = useCallback(() => {
     const readLocation = (): Promise<GeoPoint | undefined> =>
       new Promise((resolve) => {
@@ -85,7 +91,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         requiresMfa: needsMfa(session),
         login,
         verifyMfa,
-        logout
+        logout,
+        applySession
       }}
     >
       {children}

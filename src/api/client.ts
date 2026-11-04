@@ -428,7 +428,15 @@ export async function apiReactToMessage(
 
 export async function apiListEmployees(): Promise<{
   ok: true;
-  employees: Array<{ id: string; email: string; role: string; profile: User; monthlySalary?: number }>;
+  employees: Array<{
+    id: string;
+    email: string;
+    role: string;
+    profile: User;
+    monthlySalary?: number;
+    uiTheme?: string;
+    workProfile?: string;
+  }>;
 }> {
   return request('/employees');
 }
@@ -440,13 +448,43 @@ export async function apiCreateEmployee(payload: {
   jobTitle?: string;
   createdBy?: string;
   monthlySalary?: number;
+  workProfile?: string;
+  uiTheme?: string;
 }): Promise<{
   ok: true;
-  employee: { id: string; email: string; role: string; profile: User };
+  employee: {
+    id: string;
+    email: string;
+    role: string;
+    profile: User;
+    workProfile?: string;
+    uiTheme?: string;
+  };
   emailDelivery: { sent: boolean; mode: 'smtp' | 'console'; preview?: string };
 }> {
   return request('/employees', {
     method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function apiUpdatePreferences(payload: {
+  uiTheme?: string;
+  themeMode?: string;
+  workProfile?: string;
+}): Promise<{ ok: true; session: AuthSession }> {
+  return request('/auth/preferences', {
+    method: 'PUT',
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function apiSetEmployeeTheme(
+  employeeId: string,
+  payload: { uiTheme?: string; workProfile?: string; themeMode?: string }
+): Promise<{ ok: true }> {
+  return request(`/employees/${encodeURIComponent(employeeId)}/theme`, {
+    method: 'PUT',
     body: JSON.stringify(payload)
   });
 }

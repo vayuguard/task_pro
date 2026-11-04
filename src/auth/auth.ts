@@ -16,6 +16,9 @@ export interface AuthSession {
   profile: User;
   mfaVerified: boolean;
   loginAt: string;
+  uiTheme?: 'developer' | 'designer' | 'sales' | 'admin' | 'executive';
+  workProfile?: 'developer' | 'designer' | 'sales' | 'admin' | 'executive';
+  themeMode?: 'light' | 'dark' | 'system';
 }
 
 const SESSION_KEY = 'taskpro_session';
