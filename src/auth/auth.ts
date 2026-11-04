@@ -16,8 +16,22 @@ export interface AuthSession {
   profile: User;
   mfaVerified: boolean;
   loginAt: string;
-  uiTheme?: 'developer' | 'designer' | 'sales' | 'admin' | 'executive';
-  workProfile?: 'developer' | 'designer' | 'sales' | 'admin' | 'executive';
+  uiTheme?:
+    | 'developer'
+    | 'designer'
+    | 'sales'
+    | 'admin'
+    | 'executive'
+    | 'accountant'
+    | 'assembly';
+  workProfile?:
+    | 'developer'
+    | 'designer'
+    | 'sales'
+    | 'admin'
+    | 'executive'
+    | 'accountant'
+    | 'assembly';
   themeMode?: 'light' | 'dark' | 'system';
 }
 

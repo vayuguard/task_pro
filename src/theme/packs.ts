@@ -1,4 +1,12 @@
-export type UiThemeId = 'developer' | 'designer' | 'sales' | 'admin' | 'executive';
+export type UiThemeId =
+  | 'developer'
+  | 'designer'
+  | 'sales'
+  | 'admin'
+  | 'executive'
+  | 'accountant'
+  | 'assembly';
+
 export type WorkProfileId = UiThemeId;
 
 export interface ThemePack {
@@ -8,8 +16,9 @@ export interface ThemePack {
   description: string;
   recommendedFor: string;
   defaultMode: 'light' | 'dark' | 'system';
-  /** Preview swatches shown in the picker */
-  swatches: { accent: string; surface: string; sidebar: string };
+  motion: 'snappy' | 'soft' | 'steady' | 'punchy';
+  density: 'compact' | 'comfortable' | 'airy';
+  swatches: { accent: string; surface: string; sidebar: string; ink: string };
 }
 
 export const THEME_PACKS: ThemePack[] = [
@@ -17,46 +26,78 @@ export const THEME_PACKS: ThemePack[] = [
     id: 'developer',
     label: 'Developer',
     shortLabel: 'Dev',
-    description: 'Compact, focus-first workspace with cyan accents and mono details.',
+    description: 'Terminal-inspired focus mode: sharp edges, cyan signal, mono accents.',
     recommendedFor: 'Developers & engineers',
     defaultMode: 'dark',
-    swatches: { accent: '#22d3ee', surface: '#0b1220', sidebar: '#060a12' }
+    motion: 'snappy',
+    density: 'compact',
+    swatches: { accent: '#22d3ee', surface: '#070b12', sidebar: '#04070c', ink: '#e2e8f0' }
   },
   {
     id: 'designer',
     label: 'Creative',
     shortLabel: 'Design',
-    description: 'Airy surfaces, coral accents, and gallery-style cards.',
+    description: 'Gallery calm: soft radius, coral pulse, generous whitespace.',
     recommendedFor: 'Designers & creatives',
     defaultMode: 'light',
-    swatches: { accent: '#e11d48', surface: '#faf7f5', sidebar: '#1c1418' }
+    motion: 'soft',
+    density: 'airy',
+    swatches: { accent: '#e11d48', surface: '#faf6f3', sidebar: '#1a1216', ink: '#1c1418' }
   },
   {
     id: 'sales',
     label: 'Sales',
     shortLabel: 'Sales',
-    description: 'Energetic amber hierarchy for targets, follow-ups, and urgency.',
+    description: 'Target-driven energy: amber heat, bold stats, quick actions.',
     recommendedFor: 'Sales & business development',
     defaultMode: 'light',
-    swatches: { accent: '#ea580c', surface: '#faf8f5', sidebar: '#1a1410' }
+    motion: 'punchy',
+    density: 'comfortable',
+    swatches: { accent: '#f97316', surface: '#fffaf5', sidebar: '#1a120c', ink: '#1a1410' }
   },
   {
     id: 'admin',
     label: 'Admin',
     shortLabel: 'Admin',
-    description: 'Clean teal operations view for team and attendance oversight.',
+    description: 'Operations clarity: teal structure, balanced density, clean tables.',
     recommendedFor: 'Administrators',
     defaultMode: 'system',
-    swatches: { accent: '#0d9488', surface: '#f6f8fb', sidebar: '#0e1729' }
+    motion: 'steady',
+    density: 'comfortable',
+    swatches: { accent: '#0d9488', surface: '#f4f7fb', sidebar: '#0c1524', ink: '#0f172a' }
   },
   {
     id: 'executive',
     label: 'Executive',
     shortLabel: 'Exec',
-    description: 'Navy and gold chrome for org-wide overview and control.',
+    description: 'Boardroom presence: navy depth, gold signal, dense overview.',
     recommendedFor: 'Owners & senior leadership',
     defaultMode: 'dark',
-    swatches: { accent: '#c4a35a', surface: '#0a0e18', sidebar: '#060810' }
+    motion: 'steady',
+    density: 'compact',
+    swatches: { accent: '#d4af37', surface: '#07090f', sidebar: '#04060a', ink: '#f0ece2' }
+  },
+  {
+    id: 'accountant',
+    label: 'Accountant',
+    shortLabel: 'Finance',
+    description: 'Ledger-first clarity: ink lines, emerald totals, precise tabular feel.',
+    recommendedFor: 'Accountants & finance',
+    defaultMode: 'light',
+    motion: 'steady',
+    density: 'compact',
+    swatches: { accent: '#047857', surface: '#f7f8f5', sidebar: '#111827', ink: '#111827' }
+  },
+  {
+    id: 'assembly',
+    label: 'Assembly',
+    shortLabel: 'Factory',
+    description: 'Shop-floor ready: high contrast, safety yellow, large tap targets.',
+    recommendedFor: 'Factory & assembly teams',
+    defaultMode: 'light',
+    motion: 'punchy',
+    density: 'comfortable',
+    swatches: { accent: '#ca8a04', surface: '#f4f4f0', sidebar: '#1c1917', ink: '#1c1917' }
   }
 ];
 
@@ -71,13 +112,16 @@ export function getThemePack(id: UiThemeId | string | null | undefined): ThemePa
   return found || THEME_PACKS.find((p) => p.id === 'admin')!;
 }
 
-/** Recommended theme when admin picks a work-profile label on create. */
 export function recommendedThemeForProfile(profile: WorkProfileId | string): UiThemeId {
   if (isUiThemeId(profile)) return profile;
   const key = String(profile || '').toLowerCase();
   if (key.includes('develop') || key.includes('engineer') || key.includes('coder')) return 'developer';
   if (key.includes('design') || key.includes('creative')) return 'designer';
   if (key.includes('sale') || key.includes('business') || key.includes('bd')) return 'sales';
+  if (key.includes('account') || key.includes('finance') || key.includes('ledger')) return 'accountant';
+  if (key.includes('assembl') || key.includes('factor') || key.includes('shop') || key.includes('floor')) {
+    return 'assembly';
+  }
   if (key.includes('super') || key.includes('exec') || key.includes('owner')) return 'executive';
   if (key.includes('admin')) return 'admin';
   return 'admin';
@@ -89,11 +133,17 @@ export function jobTitleForProfile(profile: WorkProfileId): string {
     designer: 'Designer',
     sales: 'Sales',
     admin: 'Admin',
-    executive: 'Executive'
+    executive: 'Executive',
+    accountant: 'Accountant',
+    assembly: 'Assembly'
   };
   return map[profile] || 'Employee';
 }
 
-export function defaultUiThemeForAuthRole(role: 'admin' | 'employee' | string): UiThemeId {
-  return role === 'admin' ? 'admin' : 'admin';
+export function defaultUiThemeForAuthRole(_role: 'admin' | 'employee' | string): UiThemeId {
+  return 'admin';
+}
+
+export function sidebarLabelForTheme(id: UiThemeId): string {
+  return getThemePack(id).shortLabel === 'Admin' ? 'by Vayuguard' : getThemePack(id).label;
 }

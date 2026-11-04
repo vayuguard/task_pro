@@ -140,7 +140,11 @@ export const AppLayout = memo(function AppLayout() {
                         ? 'Creative'
                         : uiTheme === 'sales'
                           ? 'Sales'
-                          : 'by Vayuguard'}
+                          : uiTheme === 'accountant'
+                            ? 'Finance'
+                            : uiTheme === 'assembly'
+                              ? 'Assembly floor'
+                              : 'by Vayuguard'}
                 </p>
               </div>
             )}

@@ -180,6 +180,16 @@ export default function HomePage() {
           title: 'Executive overview',
           subtitle: `${teamMembers.length} people · ${visibleTasks.length} tasks · ${donePct}% complete`
         };
+      case 'accountant':
+        return {
+          title: isAdmin ? 'Finance operations' : 'Ledger workspace',
+          subtitle: `${done.length} closed · ${open.length} open · ${loggedHours.toFixed(1)}h logged`
+        };
+      case 'assembly':
+        return {
+          title: isAdmin ? 'Shop floor overview' : 'My station',
+          subtitle: `${inProgress.length} active · ${overdue.length} delayed · ${done.length} completed`
+        };
       default:
         return {
           title: isAdmin ? 'Team dashboard' : `Hi, ${session?.profile.name.split(' ')[0] ?? 'there'}`,
@@ -191,23 +201,29 @@ export default function HomePage() {
   })();
 
   return (
-    <div className="space-y-6" style={{ gap: 'var(--density-gap)' }}>
+    <div className="space-y-6 theme-rise" style={{ gap: 'var(--density-gap)' }}>
       <PageHeader
         eyebrow={`${formatLongDateIST()} · ${pack.shortLabel}`}
         title={headerByTheme.title}
         subtitle={headerByTheme.subtitle}
         action={
           <>
-            {(isAdmin || uiTheme === 'executive' || uiTheme === 'admin') && (
+            {(isAdmin || uiTheme === 'executive' || uiTheme === 'admin' || uiTheme === 'assembly') && (
               <Link to="/attendance" className="btn btn-secondary px-4 py-2.5 hidden sm:inline-flex">
                 <span className="material-symbols-outlined text-[18px]">fingerprint</span>
                 Attendance
               </Link>
             )}
-            {(uiTheme === 'developer' || uiTheme === 'designer') && (
+            {(uiTheme === 'developer' || uiTheme === 'designer' || uiTheme === 'assembly') && (
               <Link to="/board" className="btn btn-secondary px-4 py-2.5 hidden sm:inline-flex">
                 <span className="material-symbols-outlined text-[18px]">view_kanban</span>
                 Board
+              </Link>
+            )}
+            {(uiTheme === 'accountant' || uiTheme === 'executive') && (
+              <Link to="/timesheet" className="btn btn-secondary px-4 py-2.5 hidden sm:inline-flex">
+                <span className="material-symbols-outlined text-[18px]">schedule</span>
+                Timesheet
               </Link>
             )}
             <Link to="/tasks" className="btn btn-secondary px-4 py-2.5 hidden sm:inline-flex">
@@ -221,19 +237,48 @@ export default function HomePage() {
         }
       />
 
-      {uiTheme === 'sales' && (
+      {(uiTheme === 'sales' || uiTheme === 'assembly') && (
         <div className="panel p-4 grid sm:grid-cols-3 gap-3">
           <div>
-            <p className="text-[11px] font-bold uppercase text-ink-muted">Urgent</p>
+            <p className="text-[11px] font-bold uppercase text-ink-muted">
+              {uiTheme === 'assembly' ? 'Delayed' : 'Urgent'}
+            </p>
             <p className="text-2xl font-bold text-danger tabular-nums">{overdue.length}</p>
           </div>
           <div>
-            <p className="text-[11px] font-bold uppercase text-ink-muted">Due soon</p>
-            <p className="text-2xl font-bold text-warning tabular-nums">{dueSoon.length}</p>
+            <p className="text-[11px] font-bold uppercase text-ink-muted">
+              {uiTheme === 'assembly' ? 'On station' : 'Due soon'}
+            </p>
+            <p className="text-2xl font-bold text-warning tabular-nums">
+              {uiTheme === 'assembly' ? inProgress.length : dueSoon.length}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] font-bold uppercase text-ink-muted">
+              {uiTheme === 'assembly' ? 'Completed' : 'Closed'}
+            </p>
+            <p className="text-2xl font-bold text-success tabular-nums">{done.length}</p>
+          </div>
+        </div>
+      )}
+
+      {uiTheme === 'accountant' && (
+        <div className="panel p-4 grid sm:grid-cols-4 gap-3">
+          <div>
+            <p className="text-[11px] font-bold uppercase text-ink-muted">Open items</p>
+            <p className="text-2xl font-bold tabular-nums">{open.length}</p>
+          </div>
+          <div>
+            <p className="text-[11px] font-bold uppercase text-ink-muted">In review</p>
+            <p className="text-2xl font-bold tabular-nums text-info">{review.length}</p>
           </div>
           <div>
             <p className="text-[11px] font-bold uppercase text-ink-muted">Closed</p>
-            <p className="text-2xl font-bold text-success tabular-nums">{done.length}</p>
+            <p className="text-2xl font-bold tabular-nums text-success">{done.length}</p>
+          </div>
+          <div>
+            <p className="text-[11px] font-bold uppercase text-ink-muted">Hours logged</p>
+            <p className="text-2xl font-bold tabular-nums">{loggedHours.toFixed(1)}</p>
           </div>
         </div>
       )}

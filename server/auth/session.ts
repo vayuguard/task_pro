@@ -15,8 +15,22 @@ export interface ServerSession {
   createdAt: Date;
   expiresAt: Date;
   /** Work-profile UI theme pack */
-  uiTheme?: 'developer' | 'designer' | 'sales' | 'admin' | 'executive';
-  workProfile?: 'developer' | 'designer' | 'sales' | 'admin' | 'executive';
+  uiTheme?:
+    | 'developer'
+    | 'designer'
+    | 'sales'
+    | 'admin'
+    | 'executive'
+    | 'accountant'
+    | 'assembly';
+  workProfile?:
+    | 'developer'
+    | 'designer'
+    | 'sales'
+    | 'admin'
+    | 'executive'
+    | 'accountant'
+    | 'assembly';
   themeMode?: 'light' | 'dark' | 'system';
   loginIp?: string;
   loginCity?: string;

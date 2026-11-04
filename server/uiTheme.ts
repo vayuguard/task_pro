@@ -1,6 +1,21 @@
-export type UiThemeId = 'developer' | 'designer' | 'sales' | 'admin' | 'executive';
+export type UiThemeId =
+  | 'developer'
+  | 'designer'
+  | 'sales'
+  | 'admin'
+  | 'executive'
+  | 'accountant'
+  | 'assembly';
 
-export const UI_THEME_IDS: UiThemeId[] = ['developer', 'designer', 'sales', 'admin', 'executive'];
+export const UI_THEME_IDS: UiThemeId[] = [
+  'developer',
+  'designer',
+  'sales',
+  'admin',
+  'executive',
+  'accountant',
+  'assembly'
+];
 
 export function isUiThemeId(value: unknown): value is UiThemeId {
   return typeof value === 'string' && (UI_THEME_IDS as string[]).includes(value);
@@ -21,7 +36,9 @@ export function jobTitleForProfile(profile: UiThemeId): string {
     designer: 'Designer',
     sales: 'Sales',
     admin: 'Admin',
-    executive: 'Executive'
+    executive: 'Executive',
+    accountant: 'Accountant',
+    assembly: 'Assembly'
   };
   return map[profile];
 }
