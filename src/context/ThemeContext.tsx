@@ -3,6 +3,7 @@ import {
   defaultUiThemeForAuthRole,
   getThemePack,
   isUiThemeId,
+  migrateLegacyThemeId,
   type UiThemeId
 } from '../theme/packs';
 
@@ -41,14 +42,21 @@ function readStoredMode(): ThemeMode {
   return 'system';
 }
 
+function resolveThemeId(value: unknown, role?: string | null): UiThemeId {
+  const migrated = migrateLegacyThemeId(value);
+  if (migrated) return migrated;
+  if (isUiThemeId(value)) return value;
+  return defaultUiThemeForAuthRole(role || 'employee');
+}
+
 function readStoredUiTheme(): UiThemeId {
   try {
     const raw = localStorage.getItem(UI_THEME_KEY);
-    if (isUiThemeId(raw)) return raw;
+    return resolveThemeId(raw, 'employee');
   } catch {
     /* storage unavailable */
   }
-  return 'admin';
+  return 'admin-ops';
 }
 
 function applyDom(uiTheme: UiThemeId, resolved: 'light' | 'dark') {
@@ -96,9 +104,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   const hydrateFromSession = useCallback(
     (opts: { uiTheme?: string | null; themeMode?: string | null; role?: string | null }) => {
-      const nextTheme = isUiThemeId(opts.uiTheme)
-        ? opts.uiTheme
-        : defaultUiThemeForAuthRole(opts.role || 'employee');
+      const nextTheme = resolveThemeId(opts.uiTheme, opts.role);
       setUiThemeState(nextTheme);
       try {
         localStorage.setItem(UI_THEME_KEY, nextTheme);
@@ -114,11 +120,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
           /* ignore */
         }
       } else {
-        // First login with a pack: gently prefer the pack's default mode only if still on system
-        const pack = getThemePack(nextTheme);
-        if (pack.defaultMode !== 'system' && readStoredMode() === 'system') {
-          // leave system — user can flip; don't force
-        }
+        void getThemePack(nextTheme);
       }
     },
     []

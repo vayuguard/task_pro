@@ -31,10 +31,13 @@ import { Input } from '../components/ui/Input';
 import { Button } from '../components/ui/Button';
 import { ThemeLivePreview, ThemePicker } from '../components/theme/ThemePicker';
 import {
-  THEME_PACKS,
+  WORK_PROFILES,
+  defaultThemeForProfile,
   getThemePack,
+  getWorkProfile,
   jobTitleForProfile,
-  recommendedThemeForProfile,
+  profileFromThemeOrLegacy,
+  variantsForProfile,
   type UiThemeId,
   type WorkProfileId
 } from '../theme/packs';
@@ -63,7 +66,7 @@ export default function SettingsPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [newWorkProfile, setNewWorkProfile] = useState<WorkProfileId>('developer');
-  const [newUiTheme, setNewUiTheme] = useState<UiThemeId>('developer');
+  const [newUiTheme, setNewUiTheme] = useState<UiThemeId>('dev-terminal');
   const [exEmail, setExEmail] = useState('');
   const [exStart, setExStart] = useState(9);
   const [exEnd, setExEnd] = useState(19);
@@ -129,10 +132,13 @@ export default function SettingsPage() {
     setEmail('');
     setPassword('');
     setNewWorkProfile('developer');
-    setNewUiTheme('developer');
+    setNewUiTheme('dev-terminal');
     load();
     reload();
   };
+
+  const lockedProfile = profileFromThemeOrLegacy(session?.workProfile || session?.uiTheme || uiTheme);
+  const profileMeta = getWorkProfile(lockedProfile);
 
   const addException = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -301,11 +307,15 @@ export default function SettingsPage() {
         <h2 className="text-sm font-semibold mb-4">Preferences</h2>
         <div className="space-y-5">
           <div>
-            <p className="text-xs font-semibold text-ink-muted mb-2">Work-profile theme</p>
+            <p className="text-xs font-semibold text-ink-muted mb-2">
+              {profileMeta.label} themes
+            </p>
             <p className="text-xs text-ink-faint mb-3">
-              Current: {getThemePack(uiTheme).label}. Changes apply immediately and sync to your account.
+              Your work profile is set by admin ({profileMeta.label}). Pick one of {variantsForProfile(lockedProfile).length} looks —
+              current: {getThemePack(uiTheme).label}.
             </p>
             <ThemePicker
+              profile={lockedProfile}
               value={uiTheme}
               onChange={async (id) => {
                 setUiTheme(id);
@@ -442,17 +452,17 @@ export default function SettingsPage() {
                 onChange={(e) => setNewSalary(e.target.value)}
               />
               <label className="block text-xs font-semibold text-ink-muted">
-                Work profile
+                Work profile (locks their theme options)
                 <select
                   className="input mt-1.5"
                   value={newWorkProfile}
                   onChange={(e) => {
                     const profile = e.target.value as WorkProfileId;
                     setNewWorkProfile(profile);
-                    setNewUiTheme(recommendedThemeForProfile(profile));
+                    setNewUiTheme(defaultThemeForProfile(profile));
                   }}
                 >
-                  {THEME_PACKS.map((p) => (
+                  {WORK_PROFILES.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.label} — {p.recommendedFor}
                     </option>
@@ -460,8 +470,15 @@ export default function SettingsPage() {
                 </select>
               </label>
               <div>
-                <p className="text-xs font-semibold text-ink-muted mb-2">UI theme</p>
-                <ThemePicker compact value={newUiTheme} onChange={setNewUiTheme} />
+                <p className="text-xs font-semibold text-ink-muted mb-2">
+                  Starting theme ({getWorkProfile(newWorkProfile).label} variants)
+                </p>
+                <ThemePicker
+                  compact
+                  profile={newWorkProfile}
+                  value={newUiTheme}
+                  onChange={setNewUiTheme}
+                />
                 <div className="mt-3">
                   <ThemeLivePreview themeId={newUiTheme} />
                 </div>
@@ -477,28 +494,56 @@ export default function SettingsPage() {
                   <span className="min-w-0 break-all">
                     {emp.profile.name} · {emp.email}
                     <span className="block text-[11px] text-ink-faint">
-                      Theme: {getThemePack(emp.uiTheme).label}
+                      {getWorkProfile(emp.workProfile || emp.uiTheme).label} · {getThemePack(emp.uiTheme).label}
                     </span>
                   </span>
                   <span className="flex flex-wrap items-center gap-1.5">
                     <select
                       className="input !py-1 !px-2 text-xs w-auto"
-                      aria-label={`Theme for ${emp.profile.name}`}
-                      value={emp.uiTheme || 'admin'}
+                      aria-label={`Work profile for ${emp.profile.name}`}
+                      value={profileFromThemeOrLegacy(emp.workProfile || emp.uiTheme)}
+                      onChange={async (e) => {
+                        const nextProfile = e.target.value as WorkProfileId;
+                        try {
+                          await apiSetEmployeeTheme(emp.id, {
+                            workProfile: nextProfile,
+                            uiTheme: defaultThemeForProfile(nextProfile)
+                          });
+                          toast('Work profile updated', 'success');
+                          load();
+                        } catch (err) {
+                          toast(err instanceof Error ? err.message : 'Could not update profile', 'error');
+                        }
+                      }}
+                    >
+                      {WORK_PROFILES.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.shortLabel}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      className="input !py-1 !px-2 text-xs w-auto"
+                      aria-label={`Theme variant for ${emp.profile.name}`}
+                      value={emp.uiTheme || defaultThemeForProfile(profileFromThemeOrLegacy(emp.workProfile))}
                       onChange={async (e) => {
                         const next = e.target.value as UiThemeId;
+                        const empProfile = profileFromThemeOrLegacy(emp.workProfile || emp.uiTheme);
                         try {
-                          await apiSetEmployeeTheme(emp.id, { uiTheme: next, workProfile: next });
-                          toast('Employee theme updated', 'success');
+                          await apiSetEmployeeTheme(emp.id, {
+                            uiTheme: next,
+                            workProfile: empProfile
+                          });
+                          toast('Theme updated', 'success');
                           load();
                         } catch (err) {
                           toast(err instanceof Error ? err.message : 'Could not update theme', 'error');
                         }
                       }}
                     >
-                      {THEME_PACKS.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.shortLabel}
+                      {variantsForProfile(emp.workProfile || emp.uiTheme).map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.label}
                         </option>
                       ))}
                     </select>

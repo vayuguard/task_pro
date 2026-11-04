@@ -25,7 +25,16 @@ import {
 } from './istTime.ts';
 import { enforceWorkdayEndLogout } from './workday.ts';
 import { registerAttendanceRoutes } from './attendanceRoutes.ts';
-import { isUiThemeId, jobTitleForProfile, normalizeThemeMode, normalizeUiTheme } from './uiTheme.ts';
+import {
+  defaultThemeForProfile,
+  isUiThemeId,
+  isWorkProfileId,
+  jobTitleForProfile,
+  normalizeThemeMode,
+  normalizeUiTheme,
+  normalizeWorkProfile,
+  themeBelongsToProfile
+} from './uiTheme.ts';
 
 function stripMongoId<T extends Record<string, unknown>>(doc: T | null): Omit<T, '_id'> | null {
   if (!doc) return null;
@@ -178,8 +187,11 @@ export function createApiRouter(): Router {
         { $set: { lastLoginAt: now, lastLoginIp: loginIp } }
       );
 
-      const uiTheme = normalizeUiTheme(account.uiTheme, role === 'admin' ? 'executive' : 'admin');
-      const workProfile = normalizeUiTheme(account.workProfile, uiTheme);
+      const workProfile = normalizeWorkProfile(
+        account.workProfile || account.uiTheme,
+        role === 'admin' ? 'executive' : 'admin'
+      );
+      const uiTheme = normalizeUiTheme(account.uiTheme, workProfile);
       const themeMode = normalizeThemeMode(account.themeMode) || 'system';
 
       const serverSession = await createSession(res, {
@@ -281,7 +293,11 @@ export function createApiRouter(): Router {
       }
 
       const mfaRole = account.role as 'admin' | 'employee';
-      const mfaUiTheme = normalizeUiTheme(account.uiTheme, mfaRole === 'admin' ? 'executive' : 'admin');
+      const mfaWorkProfile = normalizeWorkProfile(
+        account.workProfile || account.uiTheme,
+        mfaRole === 'admin' ? 'executive' : 'admin'
+      );
+      const mfaUiTheme = normalizeUiTheme(account.uiTheme, mfaWorkProfile);
       const session = await createSession(res, {
         userId: account.id as string,
         email: account.email as string,
@@ -289,7 +305,7 @@ export function createApiRouter(): Router {
         profile: account.profile as { name: string; email?: string; avatar: string; role?: string },
         mfaVerified: true,
         uiTheme: mfaUiTheme,
-        workProfile: normalizeUiTheme(account.workProfile, mfaUiTheme),
+        workProfile: mfaWorkProfile,
         themeMode: normalizeThemeMode(account.themeMode) || 'system'
       });
       const track = await issueDeviceTrackToken({
@@ -378,9 +394,12 @@ export function createApiRouter(): Router {
       const session = req.session!;
       const user = await getDb().collection('users').findOne({ id: session.userId });
       if (user) {
-        const uiTheme = normalizeUiTheme(user.uiTheme, session.role === 'admin' ? 'executive' : 'admin');
-        session.uiTheme = uiTheme;
-        session.workProfile = normalizeUiTheme(user.workProfile, uiTheme);
+        const workProfile = normalizeWorkProfile(
+          user.workProfile || user.uiTheme,
+          session.role === 'admin' ? 'executive' : 'admin'
+        );
+        session.workProfile = workProfile;
+        session.uiTheme = normalizeUiTheme(user.uiTheme, workProfile);
         session.themeMode = normalizeThemeMode(user.themeMode) || 'system';
         if (user.profile) session.profile = user.profile as typeof session.profile;
       }
@@ -395,20 +414,39 @@ export function createApiRouter(): Router {
       const session = req.session!;
       const body = req.body as { uiTheme?: string; themeMode?: string; workProfile?: string };
       const patch: Record<string, unknown> = {};
-      if (body.uiTheme != null) {
-        if (!isUiThemeId(body.uiTheme)) {
-          res.status(400).json({ ok: false, error: 'Invalid theme.' });
-          return;
-        }
-        patch.uiTheme = body.uiTheme;
-      }
-      if (body.workProfile != null) {
-        if (!isUiThemeId(body.workProfile)) {
+      const lockedProfile = normalizeWorkProfile(
+        session.workProfile || session.uiTheme,
+        session.role === 'admin' ? 'executive' : 'admin'
+      );
+
+      // Employees cannot change their work profile — only the theme variant within it.
+      if (body.workProfile != null && session.role === 'admin') {
+        if (!isWorkProfileId(body.workProfile)) {
           res.status(400).json({ ok: false, error: 'Invalid work profile.' });
           return;
         }
         patch.workProfile = body.workProfile;
       }
+
+      if (body.uiTheme != null) {
+        if (!isUiThemeId(body.uiTheme)) {
+          res.status(400).json({ ok: false, error: 'Invalid theme.' });
+          return;
+        }
+        const targetProfile =
+          typeof patch.workProfile === 'string'
+            ? normalizeWorkProfile(patch.workProfile, lockedProfile)
+            : lockedProfile;
+        if (!themeBelongsToProfile(body.uiTheme, targetProfile)) {
+          res.status(403).json({
+            ok: false,
+            error: 'That theme is not available for your work profile.'
+          });
+          return;
+        }
+        patch.uiTheme = body.uiTheme;
+      }
+
       if (body.themeMode != null) {
         const mode = normalizeThemeMode(body.themeMode);
         if (!mode) {
@@ -421,6 +459,12 @@ export function createApiRouter(): Router {
         res.status(400).json({ ok: false, error: 'Nothing to update.' });
         return;
       }
+
+      // If admin changes their own profile without a theme, reset to profile default.
+      if (patch.workProfile && !patch.uiTheme) {
+        patch.uiTheme = defaultThemeForProfile(patch.workProfile as Parameters<typeof defaultThemeForProfile>[0]);
+      }
+
       await getDb().collection('users').updateOne({ id: session.userId }, { $set: patch });
       if (patch.uiTheme) session.uiTheme = patch.uiTheme as typeof session.uiTheme;
       if (patch.workProfile) session.workProfile = patch.workProfile as typeof session.workProfile;
@@ -537,7 +581,7 @@ export function createApiRouter(): Router {
       }
 
       const employeeId = `emp-${Date.now()}`;
-      const profileId = normalizeUiTheme(workProfile || uiTheme, 'admin');
+      const profileId = normalizeWorkProfile(workProfile || uiTheme, 'admin');
       const themeId = normalizeUiTheme(uiTheme || workProfile, profileId);
       const title = jobTitle?.trim() || jobTitleForProfile(profileId);
       const profile = {
@@ -628,20 +672,40 @@ export function createApiRouter(): Router {
     try {
       const body = req.body as { uiTheme?: string; workProfile?: string; themeMode?: string };
       const patch: Record<string, unknown> = {};
-      if (body.uiTheme != null) {
-        if (!isUiThemeId(body.uiTheme)) {
-          res.status(400).json({ ok: false, error: 'Invalid theme.' });
-          return;
-        }
-        patch.uiTheme = body.uiTheme;
+      const existing = await getDb().collection('users').findOne({ id: req.params.id, role: 'employee' });
+      if (!existing) {
+        res.status(404).json({ ok: false, error: 'Employee not found.' });
+        return;
       }
+
       if (body.workProfile != null) {
-        if (!isUiThemeId(body.workProfile)) {
+        if (!isWorkProfileId(body.workProfile)) {
           res.status(400).json({ ok: false, error: 'Invalid work profile.' });
           return;
         }
         patch.workProfile = body.workProfile;
       }
+
+      const nextProfile = normalizeWorkProfile(
+        patch.workProfile ?? existing.workProfile ?? existing.uiTheme,
+        'admin'
+      );
+
+      if (body.uiTheme != null) {
+        if (!isUiThemeId(body.uiTheme)) {
+          res.status(400).json({ ok: false, error: 'Invalid theme.' });
+          return;
+        }
+        if (!themeBelongsToProfile(body.uiTheme, nextProfile)) {
+          res.status(400).json({ ok: false, error: 'Theme does not match work profile.' });
+          return;
+        }
+        patch.uiTheme = body.uiTheme;
+      } else if (patch.workProfile) {
+        // Profile change without explicit theme → reset to that profile's default.
+        patch.uiTheme = defaultThemeForProfile(nextProfile);
+      }
+
       if (body.themeMode != null) {
         const mode = normalizeThemeMode(body.themeMode);
         if (!mode) {
@@ -654,13 +718,7 @@ export function createApiRouter(): Router {
         res.status(400).json({ ok: false, error: 'Nothing to update.' });
         return;
       }
-      const result = await getDb()
-        .collection('users')
-        .updateOne({ id: req.params.id, role: 'employee' }, { $set: patch });
-      if (!result.matchedCount) {
-        res.status(404).json({ ok: false, error: 'Employee not found.' });
-        return;
-      }
+      await getDb().collection('users').updateOne({ id: req.params.id, role: 'employee' }, { $set: patch });
       await getDb().collection('sessions').updateMany({ userId: req.params.id }, { $set: patch });
       res.json({ ok: true, ...patch });
     } catch (err) {

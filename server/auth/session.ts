@@ -14,15 +14,8 @@ export interface ServerSession {
   mfaVerified: boolean;
   createdAt: Date;
   expiresAt: Date;
-  /** Work-profile UI theme pack */
-  uiTheme?:
-    | 'developer'
-    | 'designer'
-    | 'sales'
-    | 'admin'
-    | 'executive'
-    | 'accountant'
-    | 'assembly';
+  /** Theme variant id (e.g. dev-terminal). Work profile is locked separately. */
+  uiTheme?: string;
   workProfile?:
     | 'developer'
     | 'designer'

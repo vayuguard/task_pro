@@ -38,6 +38,17 @@ export const AppLayout = memo(function AppLayout() {
   const [notifyOpen, setNotifyOpen] = useState(false);
   const [notes, setNotes] = useState<Array<{ id: string; tone: string; title: string; body: string; href: string }>>([]);
   const { resolved, toggle, uiTheme } = useTheme();
+  const workProfileLabel = (() => {
+    const id = uiTheme;
+    if (id.startsWith('exec-') || id === 'executive') return 'Executive';
+    if (id.startsWith('dev-') || id === 'developer') return 'Developer';
+    if (id.startsWith('design-') || id === 'designer') return 'Creative';
+    if (id.startsWith('sales-') || id === 'sales') return 'Sales';
+    if (id.startsWith('acct-') || id === 'accountant') return 'Finance';
+    if (id.startsWith('asm-') || id === 'assembly') return 'Assembly floor';
+    if (id.startsWith('admin-') || id === 'admin') return 'Admin';
+    return 'by Vayuguard';
+  })();
   const {
     paletteOpen,
     setPaletteOpen,
@@ -131,21 +142,7 @@ export const AppLayout = memo(function AppLayout() {
             {!sidebarCollapsed && (
               <div className="min-w-0 leading-tight">
                 <p className="font-display text-xl font-semibold tracking-tight truncate">VayuDesk</p>
-                <p className="text-xs sidebar-muted mt-0.5 truncate">
-                  {uiTheme === 'executive'
-                    ? 'Executive'
-                    : uiTheme === 'developer'
-                      ? 'Developer'
-                      : uiTheme === 'designer'
-                        ? 'Creative'
-                        : uiTheme === 'sales'
-                          ? 'Sales'
-                          : uiTheme === 'accountant'
-                            ? 'Finance'
-                            : uiTheme === 'assembly'
-                              ? 'Assembly floor'
-                              : 'by Vayuguard'}
-                </p>
+                <p className="text-xs sidebar-muted mt-0.5 truncate">{workProfileLabel}</p>
               </div>
             )}
           </div>

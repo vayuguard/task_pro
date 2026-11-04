@@ -56,6 +56,7 @@ export default function HomePage() {
   const { openCreateTask } = useUI();
   const { uiTheme } = useTheme();
   const pack = getThemePack(uiTheme);
+  const profile = pack.profile;
   const isAdmin = session?.role === 'admin';
 
   const nowMs = Date.now();
@@ -159,7 +160,7 @@ export default function HomePage() {
   const review = visibleTasks.filter((t) => t.status === 'Review');
 
   const headerByTheme = (() => {
-    switch (uiTheme) {
+    switch (profile) {
       case 'developer':
         return {
           title: isAdmin ? 'Engineering overview' : 'Dev workspace',
@@ -208,19 +209,19 @@ export default function HomePage() {
         subtitle={headerByTheme.subtitle}
         action={
           <>
-            {(isAdmin || uiTheme === 'executive' || uiTheme === 'admin' || uiTheme === 'assembly') && (
+            {(isAdmin || profile === 'executive' || profile === 'admin' || profile === 'assembly') && (
               <Link to="/attendance" className="btn btn-secondary px-4 py-2.5 hidden sm:inline-flex">
                 <span className="material-symbols-outlined text-[18px]">fingerprint</span>
                 Attendance
               </Link>
             )}
-            {(uiTheme === 'developer' || uiTheme === 'designer' || uiTheme === 'assembly') && (
+            {(profile === 'developer' || profile === 'designer' || profile === 'assembly') && (
               <Link to="/board" className="btn btn-secondary px-4 py-2.5 hidden sm:inline-flex">
                 <span className="material-symbols-outlined text-[18px]">view_kanban</span>
                 Board
               </Link>
             )}
-            {(uiTheme === 'accountant' || uiTheme === 'executive') && (
+            {(profile === 'accountant' || profile === 'executive') && (
               <Link to="/timesheet" className="btn btn-secondary px-4 py-2.5 hidden sm:inline-flex">
                 <span className="material-symbols-outlined text-[18px]">schedule</span>
                 Timesheet
@@ -237,32 +238,32 @@ export default function HomePage() {
         }
       />
 
-      {(uiTheme === 'sales' || uiTheme === 'assembly') && (
+      {(profile === 'sales' || profile === 'assembly') && (
         <div className="panel p-4 grid sm:grid-cols-3 gap-3">
           <div>
             <p className="text-[11px] font-bold uppercase text-ink-muted">
-              {uiTheme === 'assembly' ? 'Delayed' : 'Urgent'}
+              {profile === 'assembly' ? 'Delayed' : 'Urgent'}
             </p>
             <p className="text-2xl font-bold text-danger tabular-nums">{overdue.length}</p>
           </div>
           <div>
             <p className="text-[11px] font-bold uppercase text-ink-muted">
-              {uiTheme === 'assembly' ? 'On station' : 'Due soon'}
+              {profile === 'assembly' ? 'On station' : 'Due soon'}
             </p>
             <p className="text-2xl font-bold text-warning tabular-nums">
-              {uiTheme === 'assembly' ? inProgress.length : dueSoon.length}
+              {profile === 'assembly' ? inProgress.length : dueSoon.length}
             </p>
           </div>
           <div>
             <p className="text-[11px] font-bold uppercase text-ink-muted">
-              {uiTheme === 'assembly' ? 'Completed' : 'Closed'}
+              {profile === 'assembly' ? 'Completed' : 'Closed'}
             </p>
             <p className="text-2xl font-bold text-success tabular-nums">{done.length}</p>
           </div>
         </div>
       )}
 
-      {uiTheme === 'accountant' && (
+      {profile === 'accountant' && (
         <div className="panel p-4 grid sm:grid-cols-4 gap-3">
           <div>
             <p className="text-[11px] font-bold uppercase text-ink-muted">Open items</p>
@@ -283,7 +284,7 @@ export default function HomePage() {
         </div>
       )}
 
-      {uiTheme === 'developer' && paused.length > 0 && (
+      {profile === 'developer' && paused.length > 0 && (
         <div className="panel p-3 text-sm flex flex-wrap items-center justify-between gap-2 border-warning/30">
           <span className="text-ink">
             <span className="font-semibold text-warning">{paused.length} paused</span> — resume to keep flow.

@@ -16,14 +16,7 @@ export interface AuthSession {
   profile: User;
   mfaVerified: boolean;
   loginAt: string;
-  uiTheme?:
-    | 'developer'
-    | 'designer'
-    | 'sales'
-    | 'admin'
-    | 'executive'
-    | 'accountant'
-    | 'assembly';
+  uiTheme?: string;
   workProfile?:
     | 'developer'
     | 'designer'

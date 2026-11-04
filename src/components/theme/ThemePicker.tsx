@@ -1,17 +1,27 @@
-import { THEME_PACKS, type UiThemeId } from '../../theme/packs';
+import {
+  getThemePack,
+  variantsForProfile,
+  type UiThemeId,
+  type WorkProfileId
+} from '../../theme/packs';
 
 export function ThemePicker({
   value,
   onChange,
+  profile,
   compact = false
 }: {
   value: UiThemeId;
   onChange: (id: UiThemeId) => void;
+  /** When set, only show variants for this locked work profile. */
+  profile: WorkProfileId | string;
   compact?: boolean;
 }) {
+  const packs = variantsForProfile(profile);
+
   return (
-    <div className={`grid gap-3 ${compact ? 'sm:grid-cols-2' : 'sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'}`}>
-      {THEME_PACKS.map((pack) => {
+    <div className={`grid gap-3 ${compact ? 'sm:grid-cols-2' : 'sm:grid-cols-2 lg:grid-cols-3'}`}>
+      {packs.map((pack) => {
         const selected = value === pack.id;
         return (
           <button
@@ -49,7 +59,7 @@ export function ThemePicker({
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-ink truncate">{pack.label}</p>
-                <p className="text-[11px] text-ink-muted truncate">{pack.recommendedFor}</p>
+                <p className="text-[11px] text-ink-muted truncate">{pack.defaultMode} mode</p>
               </div>
               {selected && (
                 <span className="text-[10px] font-bold uppercase tracking-wide text-accent shrink-0">Active</span>
@@ -58,11 +68,6 @@ export function ThemePicker({
             {!compact && (
               <p className="text-xs text-ink-muted leading-snug mt-2">{pack.description}</p>
             )}
-            <div className="flex items-center gap-2 mt-2.5">
-              <span className="text-[10px] uppercase tracking-wide text-ink-faint">{pack.density}</span>
-              <span className="text-ink-faint">·</span>
-              <span className="text-[10px] uppercase tracking-wide text-ink-faint">{pack.motion}</span>
-            </div>
           </button>
         );
       })}
@@ -71,8 +76,15 @@ export function ThemePicker({
 }
 
 export function ThemeLivePreview({ themeId }: { themeId: UiThemeId }) {
-  const pack = THEME_PACKS.find((p) => p.id === themeId) || THEME_PACKS.find((p) => p.id === 'admin')!;
-  const lightInk = ['designer', 'sales', 'admin', 'accountant', 'assembly'].includes(pack.id);
+  const pack = getThemePack(themeId);
+  const lightInk = pack.defaultMode === 'light' || pack.defaultMode === 'system';
+  const darkFgOnAccent =
+    pack.profile === 'executive' ||
+    pack.profile === 'assembly' ||
+    pack.id.startsWith('exec-') ||
+    pack.id.startsWith('asm-') ||
+    pack.id === 'sales-hustle' ||
+    pack.id === 'design-gallery';
   return (
     <div
       className="rounded-2xl overflow-hidden border border-border shadow-lifted theme-rise"
@@ -90,7 +102,7 @@ export function ThemeLivePreview({ themeId }: { themeId: UiThemeId }) {
             <p className="font-semibold text-xs tracking-tight">{pack.label} workspace</p>
             <span
               className="text-[10px] font-bold px-2 py-0.5 rounded-full"
-              style={{ background: pack.swatches.accent, color: pack.id === 'executive' || pack.id === 'assembly' ? '#111' : '#fff' }}
+              style={{ background: pack.swatches.accent, color: darkFgOnAccent ? '#111' : '#fff' }}
             >
               Live
             </span>
@@ -114,7 +126,7 @@ export function ThemeLivePreview({ themeId }: { themeId: UiThemeId }) {
             className="h-8 rounded-lg flex items-center justify-center font-bold text-[11px] tracking-wide"
             style={{
               background: pack.swatches.accent,
-              color: pack.id === 'executive' || pack.id === 'assembly' ? '#111' : '#fff'
+              color: darkFgOnAccent ? '#111' : '#fff'
             }}
           >
             Primary action
