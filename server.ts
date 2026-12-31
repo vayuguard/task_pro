@@ -68,11 +68,11 @@ const app = express();
   reminderTick();
   setInterval(reminderTick, 60_000);
 
-  // Force logout every device at/after 6:00 PM IST (once per day).
+  // After 6:00 PM IST, remind anyone whose attendance is still missing an exit.
   const workdayTick = () => {
     void enforceWorkdayEndLogout()
       .then((r) => {
-        if (r.ran) console.log(`[server] 6PM IST logout cleared ${r.sessions} session(s)`);
+        if (r.ran) console.log('[server] 6PM IST missing-exit reminders sent');
       })
       .catch(() => {});
   };

@@ -2,6 +2,7 @@ import type { Request, Response, NextFunction } from 'express';
 import { destroySessionById, getSession, touchSession, type ServerSession } from '../auth/session.ts';
 import { resolvePresenceActor, type PresenceActor } from '../auth/deviceTrack.ts';
 import { isPastWorkHours } from '../istTime.ts';
+import { employeeMaySignIn } from '../attendancePunch.ts';
 
 export type AuthedRequest = Request & { session?: ServerSession };
 export type PresenceRequest = Request & { presence?: PresenceActor };
@@ -12,14 +13,18 @@ export async function requireAuth(req: AuthedRequest, res: Response, next: NextF
     res.status(401).json({ ok: false, error: 'Authentication required.' });
     return;
   }
-  // Employees are forced offline at 6:00 PM IST on every device; admins may stay signed in for ops.
+  // After 6:00 PM IST, employees stay signed in only while an attendance record is still open
+  // (or they have an approved extra/external day). Admins may stay signed in for ops.
   if (session.role === 'employee' && isPastWorkHours()) {
-    await destroySessionById(session.id);
-    res.status(401).json({
-      ok: false,
-      error: 'Workday ended at 6:00 PM IST. You were signed out from all devices. Login opens again after 8:00 AM.'
-    });
-    return;
+    const allowed = await employeeMaySignIn(session.email);
+    if (!allowed.ok) {
+      await destroySessionById(session.id);
+      res.status(401).json({
+        ok: false,
+        error: allowed.error || 'Workday ended at 6:00 PM IST. Mark exit if you are still signed in, or sign in again after 8:00 AM.'
+      });
+      return;
+    }
   }
   if (!session.mfaVerified && session.role === 'admin') {
     res.status(401).json({ ok: false, error: 'MFA verification required.' });

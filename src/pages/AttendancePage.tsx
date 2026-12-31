@@ -7,6 +7,8 @@ import { PageLoading } from '../components/ui/Skeleton';
 import { DateCalendar } from '../components/ui/DateCalendar';
 import { formatTimeIST } from '../utils/time';
 import { MonthlySummary } from '../components/attendance/MonthlySummary';
+import { AdminAttendanceTools } from '../components/attendance/AdminAttendanceTools';
+import { WorkRequestsPanel } from '../components/attendance/WorkRequests';
 
 type AttendanceRow = {
   id: string;
@@ -19,6 +21,7 @@ type AttendanceRow = {
   officeEnterAt: string | null;
   logoutAt: string | null;
   officeLeaveAt: string | null;
+  siteVisits?: Array<{ label: string; enterAt: string; leaveAt: string | null }>;
 };
 
 function fmtClock(value: string | null) {
@@ -37,7 +40,7 @@ export default function AttendancePage() {
   const [employeeFilter, setEmployeeFilter] = useState('all');
   const [dayFilter, setDayFilter] = useState('all');
   const [calendarOpen, setCalendarOpen] = useState(false);
-  const [tab, setTab] = useState<'daily' | 'monthly'>('daily');
+  const [tab, setTab] = useState<'daily' | 'monthly' | 'review'>('daily');
   const popRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -89,7 +92,7 @@ export default function AttendancePage() {
     <div className="space-y-6">
       <PageHeader
         title="Attendance"
-        subtitle="Employee-wise daily attendance · login place · office enter/leave · logout"
+        subtitle="Live punches, approvals, corrections, and monthly salary"
       />
       {error && <p className="text-sm text-danger">{error}</p>}
 
@@ -97,6 +100,7 @@ export default function AttendancePage() {
         {(
           [
             ['daily', 'Daily log'],
+            ['review', 'Live review & policy'],
             ['monthly', 'Monthly summary & salary']
           ] as const
         ).map(([id, label]) => (
@@ -112,6 +116,13 @@ export default function AttendancePage() {
           </button>
         ))}
       </div>
+
+      {tab === 'review' && (
+        <div className="space-y-4">
+          <AdminAttendanceTools />
+          <WorkRequestsPanel />
+        </div>
+      )}
 
       {tab === 'monthly' && <MonthlySummary />}
 
@@ -177,6 +188,7 @@ export default function AttendancePage() {
                 <col className="w-[10%]" />
                 <col className="w-[11%]" />
                 <col className="w-[11%]" />
+                <col className="w-[16%]" />
               </colgroup>
               <thead>
                 <tr className="text-left text-[11px] uppercase tracking-wide text-ink-muted">
@@ -188,6 +200,7 @@ export default function AttendancePage() {
                   <th className="p-2.5 sm:p-3">Office enter</th>
                   <th className="p-2.5 sm:p-3">Logout</th>
                   <th className="p-2.5 sm:p-3">Office leave</th>
+                  <th className="p-2.5 sm:p-3">Sites</th>
                 </tr>
               </thead>
               <tbody>
@@ -221,6 +234,16 @@ export default function AttendancePage() {
                     <td className="p-2.5 sm:p-3 tabular-nums text-xs cell-3d">{fmtClock(r.officeEnterAt)}</td>
                     <td className="p-2.5 sm:p-3 tabular-nums text-xs cell-3d">{fmtClock(r.logoutAt)}</td>
                     <td className="p-2.5 sm:p-3 tabular-nums text-xs cell-3d">{fmtClock(r.officeLeaveAt)}</td>
+                    <td className="p-2.5 sm:p-3 text-xs cell-3d leading-snug">
+                      {r.siteVisits && r.siteVisits.length > 0
+                        ? r.siteVisits.map((v, i) => (
+                            <span key={`${v.label}-${i}`} className="block">
+                              {v.label}: {fmtClock(v.enterAt)}
+                              {v.leaveAt ? ` – ${fmtClock(v.leaveAt)}` : ' – still there'}
+                            </span>
+                          ))
+                        : '—'}
+                    </td>
                   </tr>
                 ))}
               </tbody>

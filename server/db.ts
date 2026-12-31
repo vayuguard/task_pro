@@ -35,7 +35,15 @@ async function ensureIndexes(database: Db): Promise<void> {
     database.collection('sessions').createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     database.collection('tasks').createIndex({ id: 1 }, { unique: true }),
     database.collection('task_events').createIndex({ taskId: 1, createdAt: -1 }),
-    database.collection('audit_events').createIndex({ createdAt: -1 })
+    database.collection('audit_events').createIndex({ createdAt: -1 }),
+    database.collection('attendance_punches').createIndex({ email: 1, day: 1 }, { unique: true }),
+    database.collection('attendance_punches').createIndex({ day: 1, incomplete: 1 }),
+    database.collection('work_requests').createIndex({ email: 1, kind: 1, status: 1, fromDate: 1 }),
+    database.collection('work_requests').createIndex({ status: 1, createdAt: -1 }),
+    database.collection('payroll_adjustments').createIndex({ email: 1, month: 1 }),
+    database.collection('comp_leave_ledger').createIndex({ email: 1, createdAt: -1 }),
+    database.collection('attendance_audit').createIndex({ at: -1 }),
+    database.collection('user_notifications').createIndex({ userId: 1, createdAt: -1 })
   ]).catch((err) => console.warn('[mongo] Index setup:', err));
 }
 

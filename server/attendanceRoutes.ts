@@ -20,8 +20,10 @@ import {
   type DayActivity,
   type LeaveRequestDoc,
   type LeaveType,
-  type MonthResult
+  type MonthResult,
+  type PunchDay
 } from './attendanceCalc.ts';
+import { getPayPolicy } from './payPolicy.ts';
 
 const EMPLOYEE_TYPES: LeaveType[] = ['CL', 'SL', 'WFH'];
 const ADMIN_TYPES: LeaveType[] = ['CL', 'SL', 'LEAVE', 'WFH'];
@@ -49,6 +51,11 @@ const reportTokens = new Map<string, { month: string; exp: number }>();
 function monthLabel(month: string) {
   const [y, m] = month.split('-').map(Number);
   return `${MONTH_NAMES[m - 1]} ${y}`;
+}
+
+function csv(value: string) {
+  if (/[",\n]/.test(value)) return `"${value.replace(/"/g, '""')}"`;
+  return value;
 }
 
 function strip<T extends Record<string, unknown>>(doc: T) {
@@ -129,7 +136,7 @@ async function loadMonthResults(month: string, onlyEmail?: string): Promise<Mont
 
   const emails = employees.map((e) => e.email);
 
-  const [logins, events, leaves, holidayDocs, exceptionDocs] = await Promise.all([
+  const [logins, events, leaves, holidayDocs, exceptionDocs, punches, workReqs, adjustments, policy] = await Promise.all([
     db
       .collection('login_log')
       .find({
@@ -155,7 +162,22 @@ async function loadMonthResults(month: string, onlyEmail?: string): Promise<Mont
       })
       .toArray(),
     db.collection('holidays').find({}).toArray(),
-    db.collection('schedule_exceptions').find({ email: { $in: emails } }).toArray()
+    db.collection('schedule_exceptions').find({ email: { $in: emails } }).toArray(),
+    db
+      .collection('attendance_punches')
+      .find({ email: { $in: emails }, day: { $gte: first, $lte: last } })
+      .toArray(),
+    db
+      .collection('work_requests')
+      .find({
+        email: { $in: emails },
+        status: 'approved',
+        fromDate: { $lte: last },
+        toDate: { $gte: first }
+      })
+      .toArray(),
+    db.collection('payroll_adjustments').find({ email: { $in: emails }, month }).toArray(),
+    getPayPolicy()
   ]);
 
   const holidays = new Set(holidayDocs.map((h) => String(h.date)));
@@ -210,18 +232,71 @@ async function loadMonthResults(month: string, onlyEmail?: string): Promise<Mont
     leavesByEmail.set(email, list);
   }
 
+  const punchesByEmail = new Map<string, Map<string, PunchDay>>();
+  for (const p of punches) {
+    const email = String(p.email || '').toLowerCase();
+    const day = String(p.day || '');
+    if (!email || !day) continue;
+    let byDay = punchesByEmail.get(email);
+    if (!byDay) {
+      byDay = new Map();
+      punchesByEmail.set(email, byDay);
+    }
+    byDay.set(day, {
+      type: String(p.type || 'office'),
+      entryAt: p.entryAt ? new Date(p.entryAt as Date) : null,
+      exitAt: p.exitAt ? new Date(p.exitAt as Date) : null,
+      entryVerified: Boolean(p.entryVerified),
+      exitVerified: Boolean(p.exitVerified),
+      incomplete: Boolean(p.incomplete),
+      entryLocation: placeText(p.entryLocation as { label?: string; lat?: number; lng?: number } | null)
+    });
+  }
+
+  const overtimeByEmail = new Map<string, Array<{ fromDate: string; toDate: string; hours: number }>>();
+  const extraByEmail = new Map<string, Set<string>>();
+  for (const req of workReqs) {
+    const email = String(req.email || '').toLowerCase();
+    if (req.kind === 'overtime') {
+      const list = overtimeByEmail.get(email) || [];
+      list.push({ fromDate: String(req.fromDate), toDate: String(req.toDate), hours: Number(req.hours) || 0 });
+      overtimeByEmail.set(email, list);
+    }
+    if (req.kind === 'extra_day') {
+      const set = extraByEmail.get(email) || new Set<string>();
+      for (const day of expandRange(String(req.fromDate), String(req.toDate))) set.add(day);
+      extraByEmail.set(email, set);
+    }
+  }
+
+  const allowByEmail = new Map<string, { allowances: number; extraDeductions: number }>();
+  for (const adj of adjustments) {
+    const email = String(adj.email || '').toLowerCase();
+    const cur = allowByEmail.get(email) || { allowances: 0, extraDeductions: 0 };
+    if (adj.kind === 'deduction') cur.extraDeductions += Number(adj.amount) || 0;
+    else cur.allowances += Number(adj.amount) || 0;
+    allowByEmail.set(email, cur);
+  }
+
   const now = new Date();
   return employees
-    .map((emp) =>
-      computeEmployeeMonth({
+    .map((emp) => {
+      const adj = allowByEmail.get(emp.email) || { allowances: 0, extraDeductions: 0 };
+      return computeEmployeeMonth({
         month,
         employee: { ...emp, workDays: workDaysByEmail.get(emp.email) },
         activity: activity.get(emp.email) || new Map(),
         approvedLeaves: leavesByEmail.get(emp.email) || [],
         holidays,
-        now
-      })
-    )
+        now,
+        punches: punchesByEmail.get(emp.email),
+        approvedOvertime: overtimeByEmail.get(emp.email) || [],
+        approvedExtraDays: extraByEmail.get(emp.email),
+        allowances: adj.allowances,
+        extraDeductions: adj.extraDeductions,
+        policy
+      });
+    })
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -230,7 +305,9 @@ function totalsOf(results: MonthResult[]) {
   return {
     salary: sum((r) => r.monthlySalary),
     deduction: sum((r) => r.deduction),
-    payable: sum((r) => r.payable)
+    payable: sum((r) => r.payable),
+    overtimePay: sum((r) => r.overtimePay),
+    extraDayPay: sum((r) => r.extraDayPay)
   };
 }
 
@@ -269,11 +346,20 @@ async function buildReport(month: string): Promise<Buffer> {
       H('Admin Leave (Paid)'),
       H('Unpaid Leave'),
       H('Absent'),
+      H('Late days'),
       H('Half Days'),
+      H('Site'),
+      H('External'),
+      H('Extra days'),
+      H('Incomplete'),
       H('Paid Days'),
       H('Deducted Days'),
       H('Per-Day Salary'),
       H('Deduction'),
+      H('Approved OT hours'),
+      H('OT pay'),
+      H('Extra-day pay'),
+      H('Allowances'),
       H('Payable Salary')
     ],
     ...results.map((r): CellValue[] => [
@@ -288,11 +374,20 @@ async function buildReport(month: string): Promise<Buffer> {
       r.counts.adminLeave,
       r.counts.unpaidLeave,
       r.counts.absent,
+      r.counts.lateDays,
       r.counts.halfDay,
+      r.counts.site,
+      r.counts.external,
+      r.counts.extra,
+      r.counts.incomplete,
       r.paidDays,
       r.deductedDays,
       money(r.perDaySalary),
       money(r.deduction),
+      r.overtimeHours,
+      money(r.overtimePay),
+      money(r.extraDayPay),
+      money(r.allowances),
       { v: r.payable, s: 'boldMoney' }
     ]),
     [
@@ -307,11 +402,20 @@ async function buildReport(month: string): Promise<Buffer> {
       { v: sumCount((r) => r.counts.adminLeave), s: 'boldNumber' },
       { v: sumCount((r) => r.counts.unpaidLeave), s: 'boldNumber' },
       { v: sumCount((r) => r.counts.absent), s: 'boldNumber' },
+      { v: sumCount((r) => r.counts.lateDays), s: 'boldNumber' },
       { v: sumCount((r) => r.counts.halfDay), s: 'boldNumber' },
+      { v: sumCount((r) => r.counts.site), s: 'boldNumber' },
+      { v: sumCount((r) => r.counts.external), s: 'boldNumber' },
+      { v: sumCount((r) => r.counts.extra), s: 'boldNumber' },
+      { v: sumCount((r) => r.counts.incomplete), s: 'boldNumber' },
       { v: sumCount((r) => r.paidDays), s: 'boldNumber' },
       { v: sumCount((r) => r.deductedDays), s: 'boldNumber' },
       '',
       { v: totals.deduction, s: 'boldMoney' },
+      { v: sumCount((r) => r.overtimeHours), s: 'boldNumber' },
+      { v: totals.overtimePay, s: 'boldMoney' },
+      { v: totals.extraDayPay, s: 'boldMoney' },
+      { v: sumCount((r) => r.allowances), s: 'boldMoney' },
       { v: totals.payable, s: 'boldMoney' }
     ],
     [],
@@ -330,6 +434,9 @@ async function buildReport(month: string): Promise<Buffer> {
       H('Office Enter'),
       H('Office Leave'),
       H('Logout'),
+      H('Hours'),
+      H('Potential OT'),
+      H('Approved OT'),
       H('Note')
     ]
   ];
@@ -347,6 +454,9 @@ async function buildReport(month: string): Promise<Buffer> {
         fmtTime(d.officeEnterAt),
         fmtTime(d.officeLeaveAt),
         fmtTime(d.logoutAt),
+        d.durationHours || 0,
+        d.potentialOtHours || 0,
+        d.approvedOtHours || 0,
         d.note
       ]);
     }
@@ -397,10 +507,12 @@ async function buildReport(month: string): Promise<Buffer> {
     [`Leave quota per employee per month: ${MONTHLY_QUOTA.CL} Casual Leave (CL) + ${MONTHLY_QUOTA.SL} Sick Leave (SL).`],
     ['Approved employee leave beyond the CL/SL quota is unpaid and counted as absent.'],
     ['Leave granted directly by admin is paid and does not use the employee quota.'],
-    ['First login of the day at or after 10:15 AM IST = half day (0.5 day deducted).'],
+    ['First entry at or after 10:15 AM IST is late. Every 3 late days in the month deduct 0.5 day salary. Late days may be consecutive or not.'],
     ['No login on a working day and no approved leave / WFH = absent (1 day deducted).'],
     ['Approved Work From Home counts as a fully paid present day.'],
-    ['Payable salary = Monthly salary - (Absent + Unpaid leave + 0.5 x Half days) x per-day salary.'],
+    ['Payable salary = Monthly salary - attendance deductions + approved overtime + approved extra-day pay + allowances - extra deductions.'],
+    ['Incomplete days (entry without exit) are unpaid until exit is marked or an admin corrects the record.'],
+    ['Days without a punch fall back to the earlier first-login attendance record.'],
     ['Days before an employee account was created are not deducted.']
   ];
 
@@ -715,6 +827,71 @@ export function registerAttendanceRoutes(router: Router) {
     reportTokens.set(token, { month, exp: Date.now() + 5 * 60_000 });
     for (const [key, value] of reportTokens) if (value.exp < Date.now()) reportTokens.delete(key);
     res.json({ ok: true, path: `/attendance/report.xlsx?month=${month}&t=${token}` });
+  });
+
+  router.get('/attendance/report.csv', requireAuth, requireAdmin, async (req: AuthedRequest, res: Response) => {
+    try {
+      const rawMonth = String(req.query.month || '');
+      const month = isValidMonth(rawMonth) ? rawMonth : currentIstMonth();
+      const results = await loadMonthResults(month);
+      const header = [
+        'Employee',
+        'Email',
+        'Salary',
+        'Working days',
+        'Present',
+        'WFH',
+        'Site',
+        'External',
+        'Extra days',
+        'Incomplete',
+        'CL',
+        'SL',
+        'Absent',
+        'Late days',
+        'Half days',
+        'Deduction',
+        'OT hours',
+        'OT pay',
+        'Extra-day pay',
+        'Allowances',
+        'Payable'
+      ];
+      const lines = [header.join(',')];
+      for (const r of results) {
+        lines.push(
+          [
+            csv(r.name),
+            csv(r.email),
+            r.monthlySalary,
+            r.workingDays,
+            r.counts.present,
+            r.counts.wfh,
+            r.counts.site,
+            r.counts.external,
+            r.counts.extra,
+            r.counts.incomplete,
+            r.counts.cl,
+            r.counts.sl,
+            r.counts.absent,
+            r.counts.lateDays,
+            r.counts.halfDay,
+            r.deduction,
+            r.overtimeHours,
+            r.overtimePay,
+            r.extraDayPay,
+            r.allowances,
+            r.payable
+          ].join(',')
+        );
+      }
+      const body = lines.join('\n');
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="attendance-salary-${month}.csv"`);
+      res.send(body);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err) });
+    }
   });
 
   router.get('/attendance/report.xlsx', async (req, res: Response) => {

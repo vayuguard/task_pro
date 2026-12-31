@@ -67,11 +67,28 @@ async function sendExpoMessages(
 
 /** Push a notification to all registered devices for a user. */
 export async function notifyUser(userId: string, payload: PushPayload): Promise<void> {
+  await getDb().collection('user_notifications').insertOne({
+    id: `ntf-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    userId,
+    title: payload.title,
+    body: payload.body,
+    data: payload.data || {},
+    createdAt: new Date(),
+    readAt: null
+  });
+
   const docs = await getDb().collection('device_tokens').find({ userId }).toArray();
-  const tokens = [...new Set(docs.map((d) => String(d.token || '')).filter(Boolean))];
-  if (tokens.length === 0) return;
+  const expoTokens = [
+    ...new Set(
+      docs
+        .filter((d) => String(d.platform || '') !== 'flutter' && String(d.token || '').startsWith('ExponentPushToken'))
+        .map((d) => String(d.token || ''))
+        .filter(Boolean)
+    )
+  ];
+  if (expoTokens.length === 0) return;
   await sendExpoMessages(
-    tokens.map((to) => ({
+    expoTokens.map((to) => ({
       to,
       title: payload.title,
       body: payload.body,

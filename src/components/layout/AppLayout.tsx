@@ -9,14 +9,13 @@ import { Button } from '../ui/Button';
 import { Tooltip } from '../ui/Tooltip';
 import { CreateTaskModal } from '../../features/tasks/CreateTaskModal';
 import { apiGetNotifications } from '../../api/client';
-import { OfficePresence } from './OfficePresence';
 
 const nav = [
   { to: '/', label: 'Dashboard', icon: 'dashboard' },
   { to: '/tasks', label: 'My tasks', icon: 'checklist' },
   { to: '/board', label: 'Board', icon: 'view_kanban' },
   { to: '/attendance', label: 'Attendance', icon: 'fingerprint', admin: true },
-  { to: '/leave', label: 'Leave & WFH', icon: 'event_busy' },
+  { to: '/leave', label: 'Leave & requests', icon: 'event_busy' },
   { to: '/timesheet', label: 'Timesheet', icon: 'schedule' },
   { to: '/performance', label: 'Performance', icon: 'monitoring' },
   { to: '/chat', label: 'Chat', icon: 'forum' },
@@ -117,7 +116,6 @@ export const AppLayout = memo(function AppLayout() {
 
   return (
     <div className="min-h-screen flex">
-      <OfficePresence />
       {sidebarOpen && (
         <button
           type="button"

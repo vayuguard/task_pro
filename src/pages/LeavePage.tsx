@@ -13,6 +13,7 @@ import {
   type MonthResultDto
 } from '../api/client';
 import { PageHeader, Panel, SectionTitle } from '../components/ui/Panel';
+import { WorkRequestsPanel } from '../components/attendance/WorkRequests';
 import { PageLoading } from '../components/ui/Skeleton';
 import { Button } from '../components/ui/Button';
 
@@ -189,11 +190,11 @@ export default function LeavePage() {
   return (
     <div className="space-y-6 max-w-3xl">
       <PageHeader
-        title="Leave & WFH"
+        title="Leave & requests"
         subtitle={
           isAdmin
-            ? 'Approve employee requests or grant leave / work from home directly'
-            : 'Request leave or work from home · 1 CL + 1 SL per month'
+            ? 'Approve leave, WFH, site, overtime, extra days, and exceptions'
+            : 'Request leave, WFH, site work, overtime, or an extra working day · 1 CL + 1 SL per month'
         }
       />
 
@@ -226,22 +227,25 @@ export default function LeavePage() {
               <p className="text-xl font-bold">{mine.counts.wfh}</p>
             </div>
             <div className="panel p-3">
-              <p className="text-[11px] text-ink-muted uppercase font-bold">Half days</p>
-              <p className="text-xl font-bold">{mine.counts.halfDay}</p>
+              <p className="text-[11px] text-ink-muted uppercase font-bold">Late days</p>
+              <p className="text-xl font-bold">{mine.counts.lateDays || 0}</p>
             </div>
           </div>
           <p className="text-xs text-ink-muted mt-3">
-            Present {mine.counts.present} · Absent {mine.counts.absent} · Unpaid leave {mine.counts.unpaidLeave}
+            Present {mine.counts.present} · Site {mine.counts.site || 0} · External {mine.counts.external || 0} · Extra{' '}
+            {mine.counts.extra || 0} · Incomplete {mine.counts.incomplete || 0} · Absent {mine.counts.absent} · Late{' '}
+            {mine.counts.lateDays || 0} · Half-day cuts {mine.counts.halfDay} · Unpaid leave {mine.counts.unpaidLeave}
             {mine.monthlySalary > 0 && (
               <>
                 {' '}
-                · Deduction ₹{mine.deduction.toLocaleString('en-IN')} · Payable ₹
-                {mine.payable.toLocaleString('en-IN')}
+                · OT ₹{(mine.overtimePay || 0).toLocaleString('en-IN')} · Extra-day ₹
+                {(mine.extraDayPay || 0).toLocaleString('en-IN')} · Deduction ₹{mine.deduction.toLocaleString('en-IN')} ·
+                Payable ₹{mine.payable.toLocaleString('en-IN')}
               </>
             )}
           </p>
           <p className="text-[11px] text-ink-faint mt-1">
-            Logging in after 10:15 AM counts as a half day. Leave beyond 1 CL + 1 SL is unpaid.
+            Entry at or after 10:15 AM is late. Every 3 late days in the month deduct half a day of salary, whether those days are consecutive or not. Leave beyond 1 CL + 1 SL is unpaid.
           </p>
         </Panel>
       )}
@@ -347,6 +351,8 @@ export default function LeavePage() {
           </ul>
         )}
       </Panel>
+
+      <WorkRequestsPanel />
     </div>
   );
 }

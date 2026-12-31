@@ -280,6 +280,7 @@ export async function apiGetAttendance(days = 30): Promise<{
     officeEnterAt: string | null;
     logoutAt: string | null;
     officeLeaveAt: string | null;
+    siteVisits?: Array<{ label: string; enterAt: string; leaveAt: string | null }>;
   }>;
 }> {
   return request(`/attendance?days=${days}`);
@@ -289,7 +290,8 @@ export async function apiPresencePing(location: GeoPoint): Promise<{
   ok: true;
   tracked: boolean;
   inside: boolean | null;
-  event: 'office_enter' | 'office_leave' | null;
+  event: 'office_enter' | 'office_leave' | 'site_enter' | 'site_leave' | null;
+  place: { id: string; kind: 'office' | 'site'; label: string } | null;
 }> {
   return request('/presence', { method: 'POST', body: JSON.stringify({ location }) });
 }
@@ -310,11 +312,30 @@ export async function apiSaveOffice(office: {
   return request('/office', { method: 'PUT', body: JSON.stringify(office) });
 }
 
+export type WorkSiteDto = { id: string; label: string; lat: number; lng: number; radiusM: number };
+
+export async function apiListSites(): Promise<{ ok: true; sites: WorkSiteDto[] }> {
+  return request('/sites');
+}
+
+export async function apiCreateSite(site: {
+  label: string;
+  lat: number;
+  lng: number;
+  radiusM: number;
+}): Promise<{ ok: true; site: WorkSiteDto }> {
+  return request('/sites', { method: 'POST', body: JSON.stringify(site) });
+}
+
+export async function apiDeleteSite(id: string): Promise<{ ok: true }> {
+  return request(`/sites/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
 export async function apiGetOfficeLog(limit = 100): Promise<{
   ok: true;
   entries: Array<{
     id: string;
-    kind: 'office_enter' | 'office_leave';
+    kind: 'office_enter' | 'office_leave' | 'site_enter' | 'site_leave';
     email: string;
     name: string;
     at: string;
@@ -553,6 +574,13 @@ export interface MonthDayDto {
   officeLeaveAt: string | null;
   logoutAt: string | null;
   note: string;
+  type?: string | null;
+  durationHours?: number;
+  potentialOtHours?: number;
+  approvedOtHours?: number;
+  earlyExit?: boolean;
+  incomplete?: boolean;
+  late?: boolean;
 }
 
 export interface MonthResultDto {
@@ -563,8 +591,13 @@ export interface MonthResultDto {
   workingDays: number;
   counts: {
     present: number;
+    lateDays: number;
     halfDay: number;
     wfh: number;
+    site: number;
+    external: number;
+    extra: number;
+    incomplete: number;
     cl: number;
     sl: number;
     adminLeave: number;
@@ -578,6 +611,14 @@ export interface MonthResultDto {
   perDaySalary: number;
   deduction: number;
   payable: number;
+  overtimeHours: number;
+  overtimePay: number;
+  extraDayPay: number;
+  allowances: number;
+  extraDeductions: number;
+  potentialOtHours: number;
+  workingHours: number;
+  compLeaveDays: number;
   quota: { clAllowed: number; slAllowed: number; clUsed: number; slUsed: number; clLeft: number; slLeft: number };
   days: MonthDayDto[];
 }
@@ -628,7 +669,7 @@ export async function apiGetAttendanceSummary(
   month: string;
   label: string;
   employees: MonthResultDto[];
-  totals?: { salary: number; deduction: number; payable: number };
+  totals?: { salary: number; deduction: number; payable: number; overtimePay?: number; extraDayPay?: number };
 }> {
   const qs = new URLSearchParams();
   if (month) qs.set('month', month);
@@ -667,4 +708,125 @@ export async function apiDownloadAttendanceReport(month: string): Promise<void> 
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
+}
+
+export async function apiDownloadAttendanceCsv(month: string): Promise<void> {
+  const res = await fetch(`${API}/attendance/report.csv?month=${encodeURIComponent(month)}`, {
+    credentials: 'include'
+  });
+  if (!res.ok) {
+    let message = `Download failed (${res.status})`;
+    try {
+      const data = await res.json();
+      if (data?.error) message = data.error;
+    } catch {
+      /* not json */
+    }
+    throw new Error(message);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `attendance-salary-${month}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export type TodayAttendance = {
+  ok: true;
+  day: string;
+  expectedType: string;
+  expectedLabel: string;
+  durationHours: number;
+  potentialOtHours: number;
+  approvedOtHours: number;
+  punch: {
+    type: string;
+    placeLabel: string;
+    entryAt: string;
+    exitAt: string | null;
+    entryVerified: boolean;
+    exitVerified: boolean;
+    entryStatus: string;
+    exitStatus: string | null;
+    incomplete: boolean;
+  } | null;
+};
+
+export async function apiAttendanceToday(): Promise<TodayAttendance> {
+  return request('/attendance/today');
+}
+
+export async function apiMarkAttendance(kind: 'entry' | 'exit', location: GeoPoint) {
+  return request(`/attendance/${kind}`, { method: 'POST', body: JSON.stringify({ location }) });
+}
+
+export type WorkRequestDto = {
+  id: string;
+  kind: 'site' | 'external' | 'overtime' | 'extra_day' | 'exception';
+  email: string;
+  name: string;
+  fromDate: string;
+  toDate: string;
+  reason: string;
+  placeLabel?: string;
+  activityType?: string;
+  hours?: number | null;
+  status: 'pending' | 'approved' | 'rejected';
+  decisionNote?: string;
+};
+
+export async function apiListWorkRequests(params?: { status?: string; kind?: string }) {
+  const qs = new URLSearchParams();
+  if (params?.status) qs.set('status', params.status);
+  if (params?.kind) qs.set('kind', params.kind);
+  const q = qs.toString();
+  return request<{ ok: true; requests: WorkRequestDto[] }>(`/work-requests${q ? `?${q}` : ''}`);
+}
+
+export async function apiCreateWorkRequest(payload: Record<string, unknown>) {
+  return request<{ ok: true; request: WorkRequestDto }>('/work-requests', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function apiDecideWorkRequest(id: string, decision: 'approved' | 'rejected', note?: string, hours?: number) {
+  return request(`/work-requests/${encodeURIComponent(id)}/decision`, {
+    method: 'POST',
+    body: JSON.stringify({ decision, note, hours })
+  });
+}
+
+export async function apiAttendanceOverview() {
+  return request<{
+    ok: true;
+    day: string;
+    counts: Record<string, number>;
+    employees: Array<{ email: string; name: string; type: string | null; working: boolean; marked: boolean }>;
+  }>('/attendance/overview');
+}
+
+export async function apiGetPayPolicy() {
+  return request<{ ok: true; policy: Record<string, string | number> }>('/pay-policy');
+}
+
+export async function apiSavePayPolicy(policy: Record<string, string | number>) {
+  return request<{ ok: true; policy: Record<string, string | number> }>('/pay-policy', {
+    method: 'PUT',
+    body: JSON.stringify(policy)
+  });
+}
+
+export async function apiCorrectAttendance(payload: {
+  email: string;
+  day: string;
+  entryAt?: string;
+  exitAt?: string;
+  reason: string;
+}) {
+  return request('/attendance/correct', { method: 'POST', body: JSON.stringify(payload) });
 }

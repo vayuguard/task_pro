@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  apiDownloadAttendanceCsv,
   apiDownloadAttendanceReport,
   apiGetAttendanceSummary,
   type MonthResultDto
@@ -8,17 +9,21 @@ import { useToast } from '../../context/ToastContext';
 import { Button } from '../ui/Button';
 import { Panel } from '../ui/Panel';
 
-const money = (n: number) => `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+const money = (n: number) => `₹${(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
 
 const STATUS_COLOR: Record<string, string> = {
   present: 'text-success',
   wfh: 'text-accent',
+  site: 'text-accent',
+  external: 'text-accent',
+  extra: 'text-success',
   cl: 'text-accent',
   sl: 'text-accent',
   admin_leave: 'text-accent',
   half_day: 'text-warning',
   unpaid_leave: 'text-danger',
-  absent: 'text-danger'
+  absent: 'text-danger',
+  incomplete: 'text-warning'
 };
 
 function clock(value: string | null) {
@@ -43,6 +48,9 @@ export function MonthlySummary() {
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [typeFilter, setTypeFilter] = useState('all');
+  const [sort, setSort] = useState<'name' | 'payable'>('name');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -61,16 +69,34 @@ export function MonthlySummary() {
     load();
   }, [load]);
 
-  const download = async () => {
+  const download = async (kind: 'xlsx' | 'csv') => {
     setDownloading(true);
     try {
-      await apiDownloadAttendanceReport(month);
+      if (kind === 'csv') await apiDownloadAttendanceCsv(month);
+      else await apiDownloadAttendanceReport(month);
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Download failed', 'error');
     } finally {
       setDownloading(false);
     }
   };
+
+  const visible = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return rows
+      .filter((r) => !q || r.name.toLowerCase().includes(q) || r.email.toLowerCase().includes(q))
+      .filter((r) => {
+        if (typeFilter === 'all') return true;
+        if (typeFilter === 'incomplete') return (r.counts.incomplete || 0) > 0;
+        if (typeFilter === 'wfh') return r.counts.wfh > 0;
+        if (typeFilter === 'site') return (r.counts.site || 0) > 0;
+        if (typeFilter === 'external') return (r.counts.external || 0) > 0;
+        if (typeFilter === 'extra') return (r.counts.extra || 0) > 0;
+        if (typeFilter === 'absent') return r.counts.absent > 0;
+        return true;
+      })
+      .sort((a, b) => (sort === 'payable' ? b.payable - a.payable : a.name.localeCompare(b.name)));
+  }, [rows, search, typeFilter, sort]);
 
   const noSalary = rows.filter((r) => r.monthlySalary <= 0).length;
 
@@ -87,9 +113,37 @@ export function MonthlySummary() {
             onChange={(e) => e.target.value && setMonth(e.target.value)}
           />
         </label>
-        <Button icon="download" onClick={download} loading={downloading}>
-          Download Excel
-        </Button>
+        <label className="block text-xs font-semibold text-ink-muted">
+          Search
+          <input className="input mt-1.5" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Name or email" />
+        </label>
+        <label className="block text-xs font-semibold text-ink-muted">
+          Attendance type
+          <select className="input mt-1.5" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
+            <option value="all">All</option>
+            <option value="wfh">WFH</option>
+            <option value="site">Site</option>
+            <option value="external">External</option>
+            <option value="extra">Extra day</option>
+            <option value="incomplete">Incomplete</option>
+            <option value="absent">Absent</option>
+          </select>
+        </label>
+        <label className="block text-xs font-semibold text-ink-muted">
+          Sort
+          <select className="input mt-1.5" value={sort} onChange={(e) => setSort(e.target.value as 'name' | 'payable')}>
+            <option value="name">Name</option>
+            <option value="payable">Payable</option>
+          </select>
+        </label>
+        <div className="flex gap-2">
+          <Button icon="download" onClick={() => download('xlsx')} loading={downloading}>
+            Download Excel
+          </Button>
+          <Button variant="secondary" onClick={() => download('csv')} loading={downloading}>
+            Download CSV
+          </Button>
+        </div>
       </div>
 
       {totals && (
@@ -119,30 +173,32 @@ export function MonthlySummary() {
       <Panel padded={false} className="overflow-hidden">
         {loading ? (
           <p className="p-4 text-sm text-ink-muted">Loading…</p>
-        ) : rows.length === 0 ? (
-          <p className="p-4 text-sm text-ink-muted">No employees yet.</p>
+        ) : visible.length === 0 ? (
+          <p className="p-4 text-sm text-ink-muted">No employees match this filter.</p>
         ) : (
           <div className="w-full overflow-x-auto">
-            <table className="w-full text-sm min-w-[920px]">
+            <table className="w-full text-sm min-w-[1100px]">
               <thead>
                 <tr className="text-left text-[11px] uppercase tracking-wide text-ink-muted">
                   <th className="p-3">Employee</th>
                   <th className="p-3 text-right">Salary</th>
-                  <th className="p-3 text-right">Work days</th>
                   <th className="p-3 text-right">Present</th>
                   <th className="p-3 text-right">WFH</th>
-                  <th className="p-3 text-right">CL</th>
-                  <th className="p-3 text-right">SL</th>
-                  <th className="p-3 text-right">Admin leave</th>
-                  <th className="p-3 text-right">Unpaid</th>
+                  <th className="p-3 text-right">Site</th>
+                  <th className="p-3 text-right">External</th>
+                  <th className="p-3 text-right">Extra</th>
+                  <th className="p-3 text-right">Incomplete</th>
                   <th className="p-3 text-right">Absent</th>
+                  <th className="p-3 text-right">Late</th>
                   <th className="p-3 text-right">Half</th>
+                  <th className="p-3 text-right">OT pay</th>
+                  <th className="p-3 text-right">Extra pay</th>
                   <th className="p-3 text-right">Deduction</th>
                   <th className="p-3 text-right">Payable</th>
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => (
+                {visible.map((r) => (
                   <Fragment key={r.email}>
                     <tr
                       className="border-t border-border cursor-pointer hover:bg-surface-sunken"
@@ -153,24 +209,27 @@ export function MonthlySummary() {
                         <span className="block text-[11px] text-ink-muted font-normal">{r.email}</span>
                       </td>
                       <td className="p-3 text-right tabular-nums">{money(r.monthlySalary)}</td>
-                      <td className="p-3 text-right tabular-nums">{r.workingDays}</td>
                       <td className="p-3 text-right tabular-nums">{r.counts.present}</td>
                       <td className="p-3 text-right tabular-nums">{r.counts.wfh}</td>
-                      <td className="p-3 text-right tabular-nums">{r.counts.cl}</td>
-                      <td className="p-3 text-right tabular-nums">{r.counts.sl}</td>
-                      <td className="p-3 text-right tabular-nums">{r.counts.adminLeave}</td>
-                      <td className="p-3 text-right tabular-nums text-danger">{r.counts.unpaidLeave}</td>
+                      <td className="p-3 text-right tabular-nums">{r.counts.site || 0}</td>
+                      <td className="p-3 text-right tabular-nums">{r.counts.external || 0}</td>
+                      <td className="p-3 text-right tabular-nums">{r.counts.extra || 0}</td>
+                      <td className="p-3 text-right tabular-nums text-warning">{r.counts.incomplete || 0}</td>
                       <td className="p-3 text-right tabular-nums text-danger">{r.counts.absent}</td>
+                      <td className="p-3 text-right tabular-nums text-warning">{r.counts.lateDays || 0}</td>
                       <td className="p-3 text-right tabular-nums text-warning">{r.counts.halfDay}</td>
+                      <td className="p-3 text-right tabular-nums">{money(r.overtimePay || 0)}</td>
+                      <td className="p-3 text-right tabular-nums">{money(r.extraDayPay || 0)}</td>
                       <td className="p-3 text-right tabular-nums text-danger">{money(r.deduction)}</td>
                       <td className="p-3 text-right tabular-nums font-semibold">{money(r.payable)}</td>
                     </tr>
                     {open === r.email && (
                       <tr className="bg-surface-sunken">
-                        <td colSpan={13} className="p-3">
+                        <td colSpan={15} className="p-3">
                           <p className="text-xs text-ink-muted mb-2">
-                            Per-day salary {money(r.perDaySalary)} · Paid days {r.paidDays} · Deducted days{' '}
-                            {r.deductedDays}
+                            Per-day salary {money(r.perDaySalary)} · Paid days {r.paidDays} · Deducted days {r.deductedDays} ·
+                            Hours {(r.workingHours || 0).toFixed(2)} · Potential OT {(r.potentialOtHours || 0).toFixed(2)} ·
+                            Approved OT {(r.overtimeHours || 0).toFixed(2)} · Allowances {money(r.allowances || 0)}
                           </p>
                           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-1 text-xs">
                             {r.days
@@ -178,10 +237,14 @@ export function MonthlySummary() {
                               .map((d) => (
                                 <div key={d.date} className="flex justify-between gap-2">
                                   <span className="tabular-nums">{d.date.slice(8)}</span>
-                                  <span className={`flex-1 ${STATUS_COLOR[d.status] || 'text-ink-muted'}`}>
+                                  <span className={`flex-1 ${d.late ? 'text-warning' : STATUS_COLOR[d.status] || 'text-ink-muted'}`}>
                                     {d.label}
+                                    {d.late ? ' · Late' : ''}
                                   </span>
-                                  <span className="tabular-nums text-ink-muted">{clock(d.loginAt)}</span>
+                                  <span className="tabular-nums text-ink-muted">
+                                    {clock(d.loginAt)}
+                                    {d.logoutAt ? ` – ${clock(d.logoutAt)}` : ''}
+                                  </span>
                                 </div>
                               ))}
                           </div>

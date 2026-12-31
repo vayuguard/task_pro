@@ -74,7 +74,7 @@ export function employeeLoginBlockedMessage(date: Date = new Date()): string {
   if (mins < 8 * 60) {
     return 'Login opens at 8:00 AM IST. Please try again then.';
   }
-  return 'Login closed after 6:00 PM IST. You can sign in again tomorrow after 8:00 AM.';
+  return 'Login closed after 6:00 PM IST unless you still need to mark exit.';
 }
 
 /** True if IST time is at or after 6 PM (session auto-logout). */

@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { TodayAttendanceCard } from '../components/attendance/TodayAttendance';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { useAuth } from '../auth/AuthContext';
@@ -237,6 +238,8 @@ export default function HomePage() {
           </>
         }
       />
+
+      {!isAdmin && <TodayAttendanceCard />}
 
       {(profile === 'sales' || profile === 'assembly') && (
         <div className="panel p-4 grid sm:grid-cols-3 gap-3">

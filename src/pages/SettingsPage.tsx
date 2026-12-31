@@ -17,6 +17,9 @@ import {
   apiDeleteHoliday,
   apiGetOffice,
   apiSaveOffice,
+  apiListSites,
+  apiCreateSite,
+  apiDeleteSite,
   apiListReminders,
   apiCreateReminder,
   apiDeleteReminder,
@@ -79,6 +82,11 @@ export default function SettingsPage() {
   const [officeLng, setOfficeLng] = useState('');
   const [officeRadius, setOfficeRadius] = useState('150');
   const [officeSaved, setOfficeSaved] = useState(false);
+  const [sites, setSites] = useState<Array<{ id: string; label: string; lat: number; lng: number; radiusM: number }>>([]);
+  const [siteLabel, setSiteLabel] = useState('');
+  const [siteLat, setSiteLat] = useState('');
+  const [siteLng, setSiteLng] = useState('');
+  const [siteRadius, setSiteRadius] = useState('200');
   const [reminders, setReminders] = useState<ReminderDto[]>([]);
   const [remTitle, setRemTitle] = useState('');
   const [remBody, setRemBody] = useState('');
@@ -107,6 +115,9 @@ export default function SettingsPage() {
         setOfficeRadius(String(r.office.radiusM));
       })
       .catch(() => {});
+    apiListSites()
+      .then((r) => setSites(r.sites))
+      .catch(() => setSites([]));
   };
 
   useEffect(() => {
@@ -437,6 +448,82 @@ export default function SettingsPage() {
                 </Button>
               </div>
             </form>
+          </Panel>
+          <Panel>
+            <h2 className="text-sm font-semibold mb-2">Work sites</h2>
+            <p className="text-xs text-ink-muted mb-4">
+              Add customer or project sites. Arrival is recorded when someone logs in inside a site fence.
+              Departure is recorded when a later location ping shows they have left that fence — the same way office leave works.
+            </p>
+            <form
+              className="space-y-3 mb-4"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                try {
+                  await apiCreateSite({
+                    label: siteLabel.trim() || 'Site',
+                    lat: Number(siteLat),
+                    lng: Number(siteLng),
+                    radiusM: Number(siteRadius) || 200
+                  });
+                  toast('Site saved', 'success');
+                  setSiteLabel('');
+                  setSiteLat('');
+                  setSiteLng('');
+                  load();
+                } catch (err) {
+                  toast(err instanceof Error ? err.message : 'Could not save site', 'error');
+                }
+              }}
+            >
+              <Input label="Site name" value={siteLabel} onChange={(e) => setSiteLabel(e.target.value)} required />
+              <div className="grid sm:grid-cols-2 gap-3">
+                <Input label="Latitude" value={siteLat} onChange={(e) => setSiteLat(e.target.value)} required />
+                <Input label="Longitude" value={siteLng} onChange={(e) => setSiteLng(e.target.value)} required />
+              </div>
+              <Input
+                label="Radius (meters)"
+                type="number"
+                min={30}
+                max={5000}
+                value={siteRadius}
+                onChange={(e) => setSiteRadius(e.target.value)}
+                required
+              />
+              <Button type="submit">Add site</Button>
+            </form>
+            {sites.length === 0 ? (
+              <p className="text-xs text-ink-faint">No sites yet. Office tracking still works on its own.</p>
+            ) : (
+              <ul className="divide-y divide-border text-sm">
+                {sites.map((site) => (
+                  <li key={site.id} className="flex items-center justify-between gap-2 py-2">
+                    <span>
+                      <span className="font-medium">{site.label}</span>
+                      <span className="block text-[11px] text-ink-faint">
+                        {site.lat.toFixed(5)}, {site.lng.toFixed(5)} · {site.radiusM}m
+                      </span>
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="text-xs"
+                      onClick={async () => {
+                        try {
+                          await apiDeleteSite(site.id);
+                          toast('Site removed', 'success');
+                          load();
+                        } catch (err) {
+                          toast(err instanceof Error ? err.message : 'Could not remove site', 'error');
+                        }
+                      }}
+                    >
+                      Remove
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </Panel>
           <Panel>
             <h2 className="text-sm font-semibold mb-4">Add employee</h2>

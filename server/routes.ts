@@ -15,16 +15,14 @@ import { formatTimeIST, formatIsoDateIST } from '../src/utils/time.ts';
 import { buildTimesheet } from './timesheet.ts';
 import { withPlaceName } from './geo.ts';
 import { applyPresenceSample, getOfficeFence, saveOfficeFence } from './office.ts';
+import { createWorkSite, deleteWorkSite, listWorkSites } from './sites.ts';
 import { removePushToken, savePushToken } from './push.ts';
 import { fireDueReminders, toReminderClient, type ReminderDoc } from './reminders.ts';
-import {
-  employeeLoginBlockedMessage,
-  isEmployeeLoginAllowed,
-  isPastWorkHours,
-  istDayBounds
-} from './istTime.ts';
+import { istDayBounds } from './istTime.ts';
 import { enforceWorkdayEndLogout } from './workday.ts';
 import { registerAttendanceRoutes } from './attendanceRoutes.ts';
+import { registerPayrollRoutes } from './payrollRoutes.ts';
+import { employeeMaySignIn, hasOpenPunch } from './attendancePunch.ts';
 import {
   defaultThemeForProfile,
   isUiThemeId,
@@ -146,14 +144,13 @@ export function createApiRouter(): Router {
       const role = account.role as 'admin' | 'employee';
       const now = new Date();
 
-      // Employees: login only 8:00 AM – 6:00 PM IST. Admin may sign in anytime for ops.
-      if (role === 'employee' && !isEmployeeLoginAllowed(now)) {
-        res.status(403).json({ ok: false, error: employeeLoginBlockedMessage(now) });
-        return;
-      }
-      if (role === 'employee' && isPastWorkHours(now)) {
-        res.status(403).json({ ok: false, error: employeeLoginBlockedMessage(now) });
-        return;
+      // Employees: login from 8:00 AM IST. After 6:00 PM only to mark exit or for an approved extra/external day.
+      if (role === 'employee') {
+        const allowed = await employeeMaySignIn(String(account.email).toLowerCase(), now);
+        if (!allowed.ok) {
+          res.status(403).json({ ok: false, error: allowed.error });
+          return;
+        }
       }
 
       const { start, end } = istDayBounds(now);
@@ -163,21 +160,6 @@ export function createApiRouter(): Router {
         $or: [{ enterAt: { $gte: start, $lte: end } }, { loginAt: { $gte: start, $lte: end } }]
       });
       const isFirstLoginToday = !existingToday;
-
-      const hasLocation =
-        typeof location?.lat === 'number' &&
-        typeof location?.lng === 'number' &&
-        Number.isFinite(location.lat) &&
-        Number.isFinite(location.lng);
-
-      // First login of the day requires GPS (employees) so attendance place is recorded once.
-      if (role === 'employee' && isFirstLoginToday && !hasLocation) {
-        res.status(403).json({
-          ok: false,
-          error: 'Location permission is required for your first login of the day. Enable location and try again.'
-        });
-        return;
-      }
 
       const loginIp =
         String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '').split(',')[0].trim();
@@ -209,36 +191,7 @@ export function createApiRouter(): Router {
           typeof location?.lng === 'number' && Number.isFinite(location.lng) ? location.lng : undefined
       });
 
-      const enterLocation = await withPlaceName(
-        typeof location?.lat === 'number' && typeof location?.lng === 'number'
-          ? { lat: location.lat, lng: location.lng, accuracy: location.accuracy }
-          : null
-      );
-
-      // Record login time + location only on the first successful login of the IST day.
-      if (isFirstLoginToday) {
-        const loginRecord = {
-          email: emailKey,
-          name: (account.profile as { name: string }).name,
-          ip: loginIp,
-          loginAt: now,
-          enterAt: now,
-          enterIp: loginIp,
-          enterLocation,
-          locationStatus: enterLocation ? 'recorded' : 'unavailable',
-          exitAt: null,
-          exitLocation: null,
-          sessionId: serverSession.id
-        };
-        void getDb().collection('login_log').insertOne(loginRecord).catch(() => {});
-        void applyPresenceSample({
-          session: serverSession,
-          location: enterLocation,
-          ip: loginIp,
-          emit: false
-        }).catch(() => {});
-      }
-
+      // Attendance is marked by explicit entry/exit punches. Login no longer writes an attendance row.
       void patchSessionGeo(serverSession.id, loginIp).catch(() => {});
 
       // Durable device track token — office enter/leave keeps working after logout / 6PM session wipe.
@@ -340,19 +293,16 @@ export function createApiRouter(): Router {
             ? { lat: session.loginLat, lng: session.loginLng, source: 'last-known-login' }
             : null
       );
-      void getDb()
-        .collection('login_log')
-        .updateOne(
-          { sessionId: session.id },
-          { $set: { exitAt: new Date(), exitIp: logoutIp, exitLocation } }
-        )
-        .catch(() => {});
-      void applyPresenceSample({
-        session,
-        location: exitLocation,
-        ip: logoutIp,
-        emit: true
-      }).catch(() => {});
+      const openPunch = await hasOpenPunch(session.email).catch(() => false);
+      if (!openPunch) {
+        void getDb()
+          .collection('login_log')
+          .updateOne(
+            { sessionId: session.id },
+            { $set: { exitAt: new Date(), exitIp: logoutIp, exitLocation } }
+          )
+          .catch(() => {});
+      }
     }
     await destroySession(req, res);
     res.json({ ok: true });
@@ -1255,6 +1205,46 @@ export function createApiRouter(): Router {
         }
       }
 
+      const stored = await getDb()
+        .collection('user_notifications')
+        .find({ userId: session.userId })
+        .sort({ createdAt: -1 })
+        .limit(20)
+        .toArray();
+      for (const n of stored) {
+        items.unshift({
+          id: String(n.id),
+          tone: 'info',
+          title: String(n.title || 'Notification'),
+          body: String(n.body || ''),
+          href: session.role === 'admin' ? '/attendance' : '/'
+        });
+      }
+
+      if (session.role === 'employee') {
+        const open = await hasOpenPunch(session.email).catch(() => false);
+        if (open) {
+          items.unshift({
+            id: `missing-exit-${session.email}`,
+            tone: 'warning',
+            title: 'Attendance still open',
+            body: 'Mark exit when you finish. Time after 6:00 PM is overtime only after approval.',
+            href: '/'
+          });
+        }
+      } else {
+        const pendingWork = await getDb().collection('work_requests').countDocuments({ status: 'pending' });
+        if (pendingWork > 0) {
+          items.unshift({
+            id: 'pending-work-requests',
+            tone: 'warning',
+            title: 'Attendance requests',
+            body: `${pendingWork} request(s) waiting for approval`,
+            href: '/leave'
+          });
+        }
+      }
+
       res.json({ ok: true, items: items.slice(0, 40) });
     } catch (err) {
       res.status(500).json({ ok: false, error: String(err) });
@@ -1457,11 +1447,12 @@ export function createApiRouter(): Router {
     }
   });
 
-  /** Read-only office geofence for mobile background tracking (session or device track token). */
+  /** Read-only office + site fences for presence tracking (session or device track token). */
   router.get('/office/fence', requirePresence, async (_req, res: Response) => {
     try {
       const office = await getOfficeFence();
-      res.json({ ok: true, office });
+      const sites = await listWorkSites();
+      res.json({ ok: true, office, sites });
     } catch (err) {
       res.status(500).json({ ok: false, error: String(err) });
     }
@@ -1535,6 +1526,47 @@ export function createApiRouter(): Router {
     }
   });
 
+  router.get('/sites', requireAuth, requireAdmin, async (_req, res: Response) => {
+    try {
+      const sites = await listWorkSites();
+      res.json({ ok: true, sites });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err) });
+    }
+  });
+
+  router.post('/sites', requireAuth, requireAdmin, async (req: AuthedRequest, res: Response) => {
+    try {
+      const { label, lat, lng, radiusM } = req.body as {
+        label?: string;
+        lat?: number;
+        lng?: number;
+        radiusM?: number;
+      };
+      if (typeof lat !== 'number' || typeof lng !== 'number') {
+        res.status(400).json({ ok: false, error: 'Site latitude and longitude are required.' });
+        return;
+      }
+      const site = await createWorkSite({ label, lat, lng, radiusM });
+      res.json({ ok: true, site });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  router.delete('/sites/:id', requireAuth, requireAdmin, async (req: AuthedRequest, res: Response) => {
+    try {
+      const removed = await deleteWorkSite(decodeURIComponent(req.params.id));
+      if (!removed) {
+        res.status(404).json({ ok: false, error: 'Site not found.' });
+        return;
+      }
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err) });
+    }
+  });
+
   router.get('/office-log', requireAuth, requireAdmin, async (req, res: Response) => {
     try {
       const limit = Math.min(300, Math.max(10, Number(req.query.limit) || 100));
@@ -1550,16 +1582,20 @@ export function createApiRouter(): Router {
         if (location?.label && !(d.location as { label?: string } | null)?.label) {
           void getDb().collection('location_events').updateOne({ _id: d._id }, { $set: { location } });
         }
+        const kind =
+          d.kind === 'office_leave' || d.kind === 'site_enter' || d.kind === 'site_leave'
+            ? d.kind
+            : 'office_enter';
         entries.push({
           id: String(d.id || d._id),
-          kind: d.kind === 'office_leave' ? 'office_leave' : 'office_enter',
+          kind,
           email: String(d.email || ''),
           name: String(d.name || ''),
           at: d.at,
           ip: String(d.ip || ''),
           location,
           distanceM: typeof d.distanceM === 'number' ? d.distanceM : null,
-          officeLabel: String(d.officeLabel || 'Office')
+          officeLabel: String(d.placeLabel || d.officeLabel || 'Office')
         });
       }
       res.json({ ok: true, entries });
@@ -1596,14 +1632,21 @@ export function createApiRouter(): Router {
         }).format(d);
       };
 
-      const eventsByEmailDay = new Map<string, Array<{ kind: string; at: Date }>>();
+      const eventsByEmailDay = new Map<
+        string,
+        Array<{ kind: string; at: Date; label: string }>
+      >();
       for (const ev of events) {
         const email = String(ev.email || '').toLowerCase();
         const day = istDayKey(ev.at as Date);
         if (!email || !day) continue;
         const key = `${email}|${day}`;
         const list = eventsByEmailDay.get(key) || [];
-        list.push({ kind: String(ev.kind), at: ev.at instanceof Date ? ev.at : new Date(String(ev.at)) });
+        list.push({
+          kind: String(ev.kind),
+          at: ev.at instanceof Date ? ev.at : new Date(String(ev.at)),
+          label: String(ev.placeLabel || ev.officeLabel || '')
+        });
         eventsByEmailDay.set(key, list);
       }
 
@@ -1619,6 +1662,26 @@ export function createApiRouter(): Router {
         const dayEvents = eventsByEmailDay.get(`${email}|${day}`) || [];
         const officeEnter = dayEvents.find((e) => e.kind === 'office_enter');
         const officeLeave = [...dayEvents].reverse().find((e) => e.kind === 'office_leave');
+        const siteVisits: Array<{ label: string; enterAt: string; leaveAt: string | null }> = [];
+        const openSites = new Map<string, { label: string; enterAt: Date }>();
+        for (const ev of dayEvents) {
+          if (ev.kind === 'site_enter') {
+            openSites.set(ev.label || 'Site', { label: ev.label || 'Site', enterAt: ev.at });
+          }
+          if (ev.kind === 'site_leave') {
+            const label = ev.label || 'Site';
+            const open = openSites.get(label);
+            siteVisits.push({
+              label,
+              enterAt: (open?.enterAt || ev.at).toISOString(),
+              leaveAt: ev.at.toISOString()
+            });
+            openSites.delete(label);
+          }
+        }
+        for (const open of openSites.values()) {
+          siteVisits.push({ label: open.label, enterAt: open.enterAt.toISOString(), leaveAt: null });
+        }
         rows.push({
           id: String(login._id || `${email}-${day}-${loginAt ? new Date(loginAt).getTime() : 0}`),
           date: day,
@@ -1629,7 +1692,8 @@ export function createApiRouter(): Router {
           locationStatus: enterLocation ? 'recorded' : String(login.locationStatus || 'unavailable'),
           officeEnterAt: officeEnter?.at || null,
           logoutAt: login.exitAt || null,
-          officeLeaveAt: officeLeave?.at || null
+          officeLeaveAt: officeLeave?.at || null,
+          siteVisits
         });
       }
 
@@ -2040,6 +2104,7 @@ export function createApiRouter(): Router {
   });
 
   registerAttendanceRoutes(router);
+  registerPayrollRoutes(router);
 
   return router;
 }

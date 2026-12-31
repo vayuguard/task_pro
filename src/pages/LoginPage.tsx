@@ -4,7 +4,6 @@ import { motion } from 'motion/react';
 import { useAuth } from '../auth/AuthContext';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
-import type { GeoPoint } from '../api/client';
 
 export default function LoginPage() {
   const { login } = useAuth();
@@ -14,32 +13,11 @@ export default function LoginPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const readLocation = (): Promise<GeoPoint | undefined> =>
-    new Promise((resolve) => {
-      if (!navigator.geolocation) {
-        resolve(undefined);
-        return;
-      }
-      // Ask the browser for an exact GPS fix (not approximate IP/Wi-Fi location).
-      navigator.geolocation.getCurrentPosition(
-        (pos) =>
-          resolve({
-            lat: pos.coords.latitude,
-            lng: pos.coords.longitude,
-            accuracy: pos.coords.accuracy
-          }),
-        () => resolve(undefined),
-        { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
-      );
-    });
-
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setLoading(true);
-    const location = await readLocation();
-    // Employees are rejected server-side without GPS; admin may sign in without it.
-    const result = await login(email, password, location);
+    const result = await login(email, password);
     setLoading(false);
     if (!result.ok) {
       setError('error' in result ? result.error : 'Login failed');
@@ -67,7 +45,7 @@ export default function LoginPage() {
           <h1 className="font-display text-3xl font-semibold text-ink mt-4">VayuDesk</h1>
           <p className="text-sm text-ink-muted mt-2">Sign in to your workspace</p>
           <p className="text-xs text-ink-faint mt-2">
-            Login 8:00 AM–6:00 PM IST · first login of the day records time &amp; place · auto sign-out at 6:00 PM
+            Login from 8:00 AM IST · mark entry and exit with GPS · after 6:00 PM stay signed in until exit is marked
           </p>
         </div>
         <form onSubmit={onSubmit} className="panel panel-3d p-6 space-y-4">
