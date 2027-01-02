@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   apiDownloadAttendanceCsv,
   apiDownloadAttendanceReport,
@@ -8,20 +8,33 @@ import {
   type MonthResultDto
 } from '../../api/client';
 import { useToast } from '../../context/ToastContext';
+import { formatTimeIST } from '../../utils/time';
 import { Button } from '../ui/Button';
-import { Panel } from '../ui/Panel';
+import { Panel, Stat } from '../ui/Panel';
 
 const money = (n: number) => `₹${(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+
+type IncidentStatus = 'Full Leave' | 'Half Day Leave' | 'Late Arrival' | 'Overtime' | 'Extra Day';
 
 type Incident = {
   date: string;
   name: string;
   email: string;
-  status: 'Full Leave' | 'Half Day Leave' | 'Late Arrival' | 'Overtime' | 'Extra Day';
+  status: IncidentStatus;
   reason: string;
   impact: string;
   remark: string;
 };
+
+const STATUS_STYLE: Record<IncidentStatus, { bg: string; fg: string }> = {
+  'Full Leave': { bg: 'var(--danger-soft)', fg: 'var(--danger)' },
+  'Half Day Leave': { bg: 'var(--warning-soft)', fg: 'var(--warning)' },
+  'Late Arrival': { bg: 'var(--warning-soft)', fg: 'var(--warning)' },
+  Overtime: { bg: 'var(--info-soft)', fg: 'var(--info)' },
+  'Extra Day': { bg: 'var(--success-soft)', fg: 'var(--success)' }
+};
+
+const FILTERS: Array<'all' | IncidentStatus> = ['all', 'Full Leave', 'Half Day Leave', 'Late Arrival', 'Overtime', 'Extra Day'];
 
 function fullLeaves(r: MonthResultDto) {
   return r.counts.cl + r.counts.sl + r.counts.adminLeave + r.counts.unpaidLeave + r.counts.absent;
@@ -45,6 +58,25 @@ function reasonFor(day: MonthDayDto) {
   if ((day.approvedOtHours || 0) > 0) return 'Overtime';
   if (day.status === 'extra') return 'Extra Day';
   return day.label;
+}
+
+function prettyDate(value: string) {
+  const d = new Date(`${value}T00:00:00+05:30`);
+  if (Number.isNaN(d.getTime())) return value;
+  return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
+}
+
+function clock(value: string | null) {
+  if (!value) return '—';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '—';
+  return formatTimeIST(d);
+}
+
+function monthLabel(month: string) {
+  const d = new Date(`${month}-01T00:00:00+05:30`);
+  if (Number.isNaN(d.getTime())) return month;
+  return d.toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' });
 }
 
 function buildIncidents(rows: MonthResultDto[]): Incident[] {
@@ -115,6 +147,26 @@ function buildIncidents(rows: MonthResultDto[]): Incident[] {
   return out.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
 }
 
+function StatusPill({ status }: { status: IncidentStatus }) {
+  const style = STATUS_STYLE[status];
+  return (
+    <span
+      className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold uppercase tracking-wide"
+      style={{ backgroundColor: style.bg, color: style.fg }}
+    >
+      {status}
+    </span>
+  );
+}
+
+function dayTone(day: MonthDayDto) {
+  if (day.late) return 'text-warning';
+  if (day.status === 'absent' || day.status === 'unpaid_leave') return 'text-danger';
+  if (day.status === 'cl' || day.status === 'sl' || day.status === 'admin_leave') return 'text-accent';
+  if (day.status === 'present' || day.status === 'extra') return 'text-success';
+  return 'text-ink-muted';
+}
+
 export function MonthlySummary() {
   const { toast } = useToast();
   const currentMonth = useMemo(
@@ -127,7 +179,8 @@ export function MonthlySummary() {
   const [downloading, setDownloading] = useState(false);
   const [slipEmail, setSlipEmail] = useState<string | null>(null);
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | IncidentStatus>('all');
+  const [openEmail, setOpenEmail] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -181,41 +234,19 @@ export function MonthlySummary() {
   const lateArrivals = incidents.filter((r) => r.status === 'Late Arrival').length;
   const employeesImpacted = new Set(incidents.map((r) => r.email)).size;
   const totalLeaveDays = visibleEmployees.reduce((sum, r) => sum + daysLost(r), 0);
+  const payableTotal = visibleEmployees.reduce((sum, r) => sum + (r.payable || 0), 0);
 
   return (
-    <div className="space-y-4">
-      <div>
-        <h2 className="text-lg font-semibold">Attendance, Leave & Late Arrival Log</h2>
-        <p className="text-sm text-ink-muted">Incident register and employee attendance summary for the selected month.</p>
-      </div>
-
-      <div className="flex flex-wrap items-end gap-3 justify-between">
-        <label className="block text-xs font-semibold text-ink-muted">
-          Month
-          <input
-            type="month"
-            className="input mt-1.5"
-            value={month}
-            max={currentMonth}
-            onChange={(e) => e.target.value && setMonth(e.target.value)}
-          />
-        </label>
-        <label className="block text-xs font-semibold text-ink-muted">
-          Search
-          <input className="input mt-1.5" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Name or email" />
-        </label>
-        <label className="block text-xs font-semibold text-ink-muted">
-          Status
-          <select className="input mt-1.5" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-            <option value="all">All</option>
-            <option value="Full Leave">Full Leave</option>
-            <option value="Half Day Leave">Half Day Leave</option>
-            <option value="Late Arrival">Late Arrival</option>
-            <option value="Overtime">Overtime</option>
-            <option value="Extra Day">Extra Day</option>
-          </select>
-        </label>
-        <div className="flex gap-2">
+    <div className="space-y-5">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+        <div>
+          <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-accent">Monthly log</p>
+          <h2 className="text-xl font-semibold text-ink mt-1">Attendance, leave and late arrivals</h2>
+          <p className="text-sm text-ink-muted mt-1">
+            {monthLabel(month)} · {visibleEmployees.length} people · scan the totals, then open a person for the day-by-day record.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
           <Button icon="download" onClick={() => download('xlsx')} loading={downloading}>
             Download Excel
           </Button>
@@ -225,153 +256,243 @@ export function MonthlySummary() {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
-        <Panel className="text-center">
-          <p className="text-[11px] uppercase font-bold text-ink-muted">Total Incidents</p>
-          <p className="text-lg font-bold">{incidents.length}</p>
-          <p className="text-[11px] text-ink-faint">Total logged events</p>
-        </Panel>
-        <Panel className="text-center">
-          <p className="text-[11px] uppercase font-bold text-ink-muted">Full Day Leaves</p>
-          <p className="text-lg font-bold">{fullDayLeaves}</p>
-          <p className="text-[11px] text-ink-faint">Full days absent</p>
-        </Panel>
-        <Panel className="text-center">
-          <p className="text-[11px] uppercase font-bold text-ink-muted">Half-Day Leaves</p>
-          <p className="text-lg font-bold">{halfDayLeaves}</p>
-          <p className="text-[11px] text-ink-faint">0.5 days absent</p>
-        </Panel>
-        <Panel className="text-center">
-          <p className="text-[11px] uppercase font-bold text-ink-muted">Late Arrivals</p>
-          <p className="text-lg font-bold">{lateArrivals}</p>
-          <p className="text-[11px] text-ink-faint">Delayed punch-ins</p>
-        </Panel>
-        <Panel className="text-center">
-          <p className="text-[11px] uppercase font-bold text-ink-muted">Employees Impacted</p>
-          <p className="text-lg font-bold">{employeesImpacted}</p>
-          <p className="text-[11px] text-ink-faint">Staff members affected</p>
-        </Panel>
-        <Panel className="text-center">
-          <p className="text-[11px] uppercase font-bold text-ink-muted">Total Leave Days</p>
-          <p className="text-lg font-bold">{totalLeaveDays}</p>
-          <p className="text-[11px] text-ink-faint">Effective days lost</p>
-        </Panel>
+      <Panel>
+        <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-3">
+          <label className="block text-xs font-semibold text-ink-muted">
+            Month
+            <input
+              type="month"
+              className="input mt-1.5"
+              value={month}
+              max={currentMonth}
+              onChange={(e) => e.target.value && setMonth(e.target.value)}
+            />
+          </label>
+          <label className="block text-xs font-semibold text-ink-muted sm:col-span-1 xl:col-span-2">
+            Find employee
+            <input
+              className="input mt-1.5"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Name or email"
+            />
+          </label>
+          <div className="flex items-end">
+            <p className="text-xs text-ink-muted pb-2">
+              Late after 10:15 AM. Every 3 late days deduct half a day.
+            </p>
+          </div>
+        </div>
+      </Panel>
+
+      <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
+        <Stat label="Incidents" value={incidents.length} hint="Logged events this month" icon="list_alt" />
+        <Stat label="Full day leaves" value={fullDayLeaves} hint="CL, SL, unpaid, absent" icon="event_busy" tone="danger" />
+        <Stat label="Half days" value={halfDayLeaves} hint="0.5 day each" icon="timelapse" tone="warning" />
+        <Stat label="Late arrivals" value={lateArrivals} hint="Punch at or after 10:15" icon="schedule" tone="warning" />
+        <Stat label="People impacted" value={employeesImpacted} hint="Staff with any incident" icon="groups" tone="accent" />
+        <Stat label="Days lost" value={totalLeaveDays} hint="Full leaves + half days" icon="remove_circle" tone="danger" decimals={1} />
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        {FILTERS.map((filter) => {
+          const active = statusFilter === filter;
+          const count = filter === 'all' ? incidents.length : incidents.filter((row) => row.status === filter).length;
+          return (
+            <button
+              key={filter}
+              type="button"
+              className={`btn ${active ? 'btn-primary' : 'btn-secondary'} text-xs`}
+              onClick={() => setStatusFilter(filter)}
+            >
+              {filter === 'all' ? 'All events' : filter}
+              <span className="ml-1 opacity-80">{count}</span>
+            </button>
+          );
+        })}
       </div>
 
       {loading ? (
         <Panel>
-          <p className="text-sm text-ink-muted">Loading…</p>
+          <p className="text-sm text-ink-muted">Loading attendance log…</p>
         </Panel>
       ) : (
-        <div className="grid xl:grid-cols-2 gap-4">
+        <>
           <Panel padded={false} className="overflow-hidden">
-            <div className="p-4 border-b border-border">
-              <h3 className="text-sm font-semibold">Detailed Incident & Attendance Register</h3>
-              <p className="text-xs text-ink-muted">Complete chronological log of leave, late coming, overtime, and extra-day events</p>
+            <div className="px-4 sm:px-5 py-4 border-b border-border flex flex-wrap items-end justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold">1. Incident register</h3>
+                <p className="text-xs text-ink-muted mt-0.5">One row per leave, late arrival, overtime, or extra day. Read top to bottom by date.</p>
+              </div>
+              <p className="text-xs text-ink-faint">{visibleIncidents.length} shown</p>
             </div>
-            <div className="w-full overflow-x-auto">
-              <table className="w-full text-sm min-w-[720px]">
-                <thead>
-                  <tr className="text-left text-[11px] uppercase tracking-wide text-ink-muted">
-                    <th className="p-3">Date</th>
-                    <th className="p-3">Employee Name</th>
-                    <th className="p-3">Status</th>
-                    <th className="p-3">Reason Category</th>
-                    <th className="p-3">Attendance Impact</th>
-                    <th className="p-3">Original Remark</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {visibleIncidents.length === 0 ? (
-                    <tr>
-                      <td className="p-4 text-ink-muted" colSpan={6}>
-                        No incidents for this filter.
-                      </td>
+            {visibleIncidents.length === 0 ? (
+              <p className="p-5 text-sm text-ink-muted">No incidents for this filter.</p>
+            ) : (
+              <div className="w-full overflow-x-auto">
+                <table className="w-full text-sm min-w-[760px]">
+                  <thead>
+                    <tr className="text-left text-[11px] uppercase tracking-wide text-ink-muted bg-surface-sunken/60">
+                      <th className="px-4 py-3">Date</th>
+                      <th className="px-4 py-3">Employee</th>
+                      <th className="px-4 py-3">What happened</th>
+                      <th className="px-4 py-3">Impact</th>
+                      <th className="px-4 py-3">Remark</th>
                     </tr>
-                  ) : (
-                    visibleIncidents.map((row, i) => (
-                      <tr key={`${row.email}-${row.date}-${row.status}-${i}`} className="border-t border-border">
-                        <td className="p-3 tabular-nums">{row.date}</td>
-                        <td className="p-3 font-medium">{row.name}</td>
-                        <td className="p-3">{row.status}</td>
-                        <td className="p-3">{row.reason}</td>
-                        <td className="p-3">{row.impact}</td>
-                        <td className="p-3 text-ink-muted">{row.remark || '—'}</td>
+                  </thead>
+                  <tbody>
+                    {visibleIncidents.map((row, i) => (
+                      <tr key={`${row.email}-${row.date}-${row.status}-${i}`} className="border-t border-border align-top">
+                        <td className="px-4 py-3 tabular-nums whitespace-nowrap">{prettyDate(row.date)}</td>
+                        <td className="px-4 py-3">
+                          <p className="font-medium text-ink">{row.name}</p>
+                          <p className="text-[11px] text-ink-muted">{row.email}</p>
+                        </td>
+                        <td className="px-4 py-3">
+                          <StatusPill status={row.status} />
+                          <p className="text-xs text-ink-muted mt-1">{row.reason}</p>
+                        </td>
+                        <td className="px-4 py-3 font-medium">{row.impact}</td>
+                        <td className="px-4 py-3 text-ink-muted">{row.remark || '—'}</td>
                       </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </Panel>
 
           <Panel padded={false} className="overflow-hidden">
-            <div className="p-4 border-b border-border">
-              <h3 className="text-sm font-semibold">Employee Attendance Summary</h3>
-              <p className="text-xs text-ink-muted">Aggregated leaves, half-days, late arrivals, overtime, and extra days</p>
+            <div className="px-4 sm:px-5 py-4 border-b border-border flex flex-wrap items-end justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold">2. Employee summary</h3>
+                <p className="text-xs text-ink-muted mt-0.5">Totals for the month. Open a row to see each working day, punch times, and notes.</p>
+              </div>
+              <p className="text-xs text-ink-muted">Payable total {money(payableTotal)}</p>
             </div>
-            <div className="w-full overflow-x-auto">
-              <table className="w-full text-sm min-w-[860px]">
-                <thead>
-                  <tr className="text-left text-[11px] uppercase tracking-wide text-ink-muted">
-                    <th className="p-3">Employee Name</th>
-                    <th className="p-3 text-right">Full Leaves</th>
-                    <th className="p-3 text-right">Half Days</th>
-                    <th className="p-3 text-right">Late Arrivals</th>
-                    <th className="p-3 text-right">Total Days Lost</th>
-                    <th className="p-3 text-right">Total Incidents</th>
-                    <th className="p-3 text-right">Overtime</th>
-                    <th className="p-3 text-right">Extra Days</th>
-                    <th className="p-3 text-right">Payable</th>
-                    <th className="p-3">Salary slip</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {visibleEmployees.map((r) => (
-                    <tr key={r.email} className="border-t border-border">
-                      <td className="p-3 font-medium">
-                        {r.name}
-                        <span className="block text-[11px] text-ink-muted font-normal">{r.email}</span>
+            {visibleEmployees.length === 0 ? (
+              <p className="p-5 text-sm text-ink-muted">No employees match this search.</p>
+            ) : (
+              <div className="w-full overflow-x-auto">
+                <table className="w-full text-sm min-w-[920px]">
+                  <thead>
+                    <tr className="text-left text-[11px] uppercase tracking-wide text-ink-muted bg-surface-sunken/60">
+                      <th className="px-4 py-3">Employee</th>
+                      <th className="px-4 py-3 text-right">Present</th>
+                      <th className="px-4 py-3 text-right">Full leaves</th>
+                      <th className="px-4 py-3 text-right">Half days</th>
+                      <th className="px-4 py-3 text-right">Late</th>
+                      <th className="px-4 py-3 text-right">Days lost</th>
+                      <th className="px-4 py-3 text-right">Overtime</th>
+                      <th className="px-4 py-3 text-right">Payable</th>
+                      <th className="px-4 py-3">Details</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visibleEmployees.map((r) => {
+                      const open = openEmail === r.email;
+                      return (
+                        <Fragment key={r.email}>
+                          <tr className="border-t border-border">
+                            <td className="px-4 py-3">
+                              <p className="font-medium text-ink">{r.name}</p>
+                              <p className="text-[11px] text-ink-muted">{r.email}</p>
+                            </td>
+                            <td className="px-4 py-3 text-right tabular-nums">{r.counts.present}</td>
+                            <td className="px-4 py-3 text-right tabular-nums">{fullLeaves(r)}</td>
+                            <td className="px-4 py-3 text-right tabular-nums">{r.counts.halfDay}</td>
+                            <td className="px-4 py-3 text-right tabular-nums">{r.counts.lateDays || 0}</td>
+                            <td className="px-4 py-3 text-right tabular-nums font-medium">{daysLost(r)}</td>
+                            <td className="px-4 py-3 text-right tabular-nums">{(r.overtimeHours || 0).toFixed(1)} h</td>
+                            <td className="px-4 py-3 text-right tabular-nums font-semibold">{money(r.payable)}</td>
+                            <td className="px-4 py-3">
+                              <div className="flex flex-wrap gap-2">
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  onClick={() => setOpenEmail(open ? null : r.email)}
+                                >
+                                  {open ? 'Hide days' : 'View days'}
+                                </Button>
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  loading={slipEmail === r.email}
+                                  onClick={() => downloadSlip(r.email)}
+                                >
+                                  Salary slip
+                                </Button>
+                              </div>
+                            </td>
+                          </tr>
+                          {open && (
+                            <tr className="border-t border-border bg-surface-sunken/40">
+                              <td colSpan={9} className="px-4 py-4">
+                                <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+                                  <div>
+                                    <p className="text-[11px] uppercase font-bold text-ink-muted">Working days</p>
+                                    <p className="text-sm font-semibold">{r.workingDays}</p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[11px] uppercase font-bold text-ink-muted">Hours worked</p>
+                                    <p className="text-sm font-semibold">{(r.workingHours || 0).toFixed(1)} h</p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[11px] uppercase font-bold text-ink-muted">Paid / deducted</p>
+                                    <p className="text-sm font-semibold">{r.paidDays} paid · {r.deductedDays} deducted</p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[11px] uppercase font-bold text-ink-muted">Leave quota left</p>
+                                    <p className="text-sm font-semibold">CL {r.quota.clLeft} · SL {r.quota.slLeft}</p>
+                                  </div>
+                                </div>
+                                <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-2">
+                                  {r.days
+                                    .filter((d) => d.status !== 'not_joined')
+                                    .map((d) => (
+                                      <div key={d.date} className="rounded-xl border border-border bg-surface-raised px-3 py-2">
+                                        <div className="flex items-start justify-between gap-2">
+                                          <p className="text-xs font-semibold tabular-nums">{prettyDate(d.date)}</p>
+                                          <p className={`text-[11px] font-bold ${dayTone(d)}`}>
+                                            {d.label}
+                                            {d.late ? ' · Late' : ''}
+                                          </p>
+                                        </div>
+                                        <p className="text-[11px] text-ink-muted mt-1">
+                                          In {clock(d.loginAt)} · Out {clock(d.logoutAt)}
+                                          {d.durationHours != null ? ` · ${d.durationHours.toFixed(1)} h` : ''}
+                                        </p>
+                                        {d.note && <p className="text-[11px] text-ink-faint mt-1">{d.note}</p>}
+                                      </div>
+                                    ))}
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                    <tr className="border-t border-border font-semibold bg-surface-sunken/50">
+                      <td className="px-4 py-3">Total</td>
+                      <td className="px-4 py-3 text-right tabular-nums">{visibleEmployees.reduce((s, r) => s + r.counts.present, 0)}</td>
+                      <td className="px-4 py-3 text-right tabular-nums">{visibleEmployees.reduce((s, r) => s + fullLeaves(r), 0)}</td>
+                      <td className="px-4 py-3 text-right tabular-nums">{visibleEmployees.reduce((s, r) => s + r.counts.halfDay, 0)}</td>
+                      <td className="px-4 py-3 text-right tabular-nums">{visibleEmployees.reduce((s, r) => s + (r.counts.lateDays || 0), 0)}</td>
+                      <td className="px-4 py-3 text-right tabular-nums">{visibleEmployees.reduce((s, r) => s + daysLost(r), 0)}</td>
+                      <td className="px-4 py-3 text-right tabular-nums">
+                        {visibleEmployees.reduce((s, r) => s + (r.overtimeHours || 0), 0).toFixed(1)} h
                       </td>
-                      <td className="p-3 text-right tabular-nums">{fullLeaves(r)}</td>
-                      <td className="p-3 text-right tabular-nums">{r.counts.halfDay}</td>
-                      <td className="p-3 text-right tabular-nums">{r.counts.lateDays || 0}</td>
-                      <td className="p-3 text-right tabular-nums">{daysLost(r)}</td>
-                      <td className="p-3 text-right tabular-nums">{incidentsOf(r)}</td>
-                      <td className="p-3 text-right tabular-nums">{r.overtimeHours || 0}</td>
-                      <td className="p-3 text-right tabular-nums">{r.counts.extra || 0}</td>
-                      <td className="p-3 text-right tabular-nums font-semibold">{money(r.payable)}</td>
-                      <td className="p-3">
-                        <Button
-                          variant="secondary"
-                          className="text-xs"
-                          loading={slipEmail === r.email}
-                          onClick={() => downloadSlip(r.email)}
-                        >
-                          Salary slip
-                        </Button>
+                      <td className="px-4 py-3 text-right tabular-nums">{money(payableTotal)}</td>
+                      <td className="px-4 py-3 text-xs text-ink-muted font-normal">
+                        {visibleEmployees.reduce((s, r) => s + incidentsOf(r), 0)} incidents
                       </td>
                     </tr>
-                  ))}
-                  {visibleEmployees.length > 0 && (
-                    <tr className="border-t border-border font-semibold">
-                      <td className="p-3">Total</td>
-                      <td className="p-3 text-right tabular-nums">{visibleEmployees.reduce((s, r) => s + fullLeaves(r), 0)}</td>
-                      <td className="p-3 text-right tabular-nums">{visibleEmployees.reduce((s, r) => s + r.counts.halfDay, 0)}</td>
-                      <td className="p-3 text-right tabular-nums">{visibleEmployees.reduce((s, r) => s + (r.counts.lateDays || 0), 0)}</td>
-                      <td className="p-3 text-right tabular-nums">{visibleEmployees.reduce((s, r) => s + daysLost(r), 0)}</td>
-                      <td className="p-3 text-right tabular-nums">{visibleEmployees.reduce((s, r) => s + incidentsOf(r), 0)}</td>
-                      <td className="p-3 text-right tabular-nums">{visibleEmployees.reduce((s, r) => s + (r.overtimeHours || 0), 0)}</td>
-                      <td className="p-3 text-right tabular-nums">{visibleEmployees.reduce((s, r) => s + (r.counts.extra || 0), 0)}</td>
-                      <td className="p-3 text-right tabular-nums">{money(visibleEmployees.reduce((s, r) => s + r.payable, 0))}</td>
-                      <td className="p-3" />
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
+                  </tbody>
+                </table>
+              </div>
+            )}
           </Panel>
-        </div>
+        </>
       )}
     </div>
   );

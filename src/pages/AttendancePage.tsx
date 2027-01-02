@@ -5,6 +5,7 @@ import { apiGetAttendance } from '../api/client';
 import { PageHeader, Panel } from '../components/ui/Panel';
 import { PageLoading } from '../components/ui/Skeleton';
 import { DateCalendar } from '../components/ui/DateCalendar';
+import { Tabs } from '../components/ui/Tabs';
 import { formatTimeIST } from '../utils/time';
 import { MonthlySummary } from '../components/attendance/MonthlySummary';
 import { AdminAttendanceTools } from '../components/attendance/AdminAttendanceTools';
@@ -92,30 +93,19 @@ export default function AttendancePage() {
     <div className="space-y-6">
       <PageHeader
         title="Attendance"
-        subtitle="Attendance, leave and late arrival log, with live punches and monthly salary"
+        subtitle="Monthly log first, then daily punches and live review"
       />
       {error && <p className="text-sm text-danger">{error}</p>}
 
-      <div className="flex gap-2" role="tablist">
-        {(
-          [
-            ['monthly', 'Attendance log'],
-            ['daily', 'Daily punches'],
-            ['review', 'Live review & policy']
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={tab === id}
-            className={`btn ${tab === id ? 'btn-primary' : 'btn-secondary'}`}
-            onClick={() => setTab(id)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      <Tabs
+        tabs={[
+          { id: 'monthly', label: 'Attendance log', icon: 'menu_book' },
+          { id: 'daily', label: 'Daily punches', icon: 'fingerprint' },
+          { id: 'review', label: 'Live review & policy', icon: 'policy' }
+        ]}
+        active={tab}
+        onChange={(id) => setTab(id as 'daily' | 'monthly' | 'review')}
+      />
 
       {tab === 'review' && (
         <div className="space-y-4">
