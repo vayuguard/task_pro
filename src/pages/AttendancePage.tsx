@@ -40,7 +40,7 @@ export default function AttendancePage() {
   const [employeeFilter, setEmployeeFilter] = useState('all');
   const [dayFilter, setDayFilter] = useState('all');
   const [calendarOpen, setCalendarOpen] = useState(false);
-  const [tab, setTab] = useState<'daily' | 'monthly' | 'review'>('daily');
+  const [tab, setTab] = useState<'daily' | 'monthly' | 'review'>('monthly');
   const popRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -92,16 +92,16 @@ export default function AttendancePage() {
     <div className="space-y-6">
       <PageHeader
         title="Attendance"
-        subtitle="Live punches, approvals, corrections, and monthly salary"
+        subtitle="Attendance, leave and late arrival log, with live punches and monthly salary"
       />
       {error && <p className="text-sm text-danger">{error}</p>}
 
       <div className="flex gap-2" role="tablist">
         {(
           [
-            ['daily', 'Daily log'],
-            ['review', 'Live review & policy'],
-            ['monthly', 'Monthly summary & salary']
+            ['monthly', 'Attendance log'],
+            ['daily', 'Daily punches'],
+            ['review', 'Live review & policy']
           ] as const
         ).map(([id, label]) => (
           <button

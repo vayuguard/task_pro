@@ -895,19 +895,13 @@ export function registerAttendanceRoutes(router: Router) {
     }
   });
 
-  router.get('/attendance/salary-slip.pdf', requireAuth, async (req: AuthedRequest, res: Response) => {
+  router.get('/attendance/salary-slip.pdf', requireAuth, requireAdmin, async (req: AuthedRequest, res: Response) => {
     try {
-      const session = req.session!;
       const rawMonth = String(req.query.month || '');
       const month = isValidMonth(rawMonth) ? rawMonth : currentIstMonth();
-      const requested = String(req.query.email || '').toLowerCase();
-      const email = session.role === 'admin' ? requested : session.email.toLowerCase();
+      const email = String(req.query.email || '').toLowerCase();
       if (!email) {
         res.status(400).json({ ok: false, error: 'Choose an employee.' });
-        return;
-      }
-      if (session.role !== 'admin' && requested && requested !== email) {
-        res.status(403).json({ ok: false, error: 'You can only download your own salary slip.' });
         return;
       }
       const user = await getDb().collection('users').findOne({ email, role: 'employee' }, { projection: { password: 0 } });
