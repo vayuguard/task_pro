@@ -5,7 +5,12 @@
 import { deflateRawSync } from 'node:zlib';
 
 export type CellStyle = 'header' | 'bold' | 'title' | 'money' | 'boldMoney' | 'number' | 'boldNumber';
-export type CellValue = string | number | null | undefined | { v: string | number | null; s?: CellStyle };
+export type CellValue =
+  | string
+  | number
+  | null
+  | undefined
+  | { v?: string | number | null; f?: string; s?: CellStyle };
 
 export interface SheetSpec {
   name: string;
@@ -71,14 +76,25 @@ function sheetXml(sheet: SheetSpec): string {
     row.forEach((raw, c) => {
       const cell = raw && typeof raw === 'object' ? raw : { v: raw ?? null };
       const value = cell.v;
+      const formula = 'f' in cell && cell.f ? String(cell.f).replace(/^=/, '') : '';
+      const style = STYLE_INDEX[('s' in cell && cell.s) || 'default'];
+      const ref = `${colLetter(c)}${r + 1}`;
+      if (formula) {
+        const cached =
+          typeof value === 'number' && Number.isFinite(value)
+            ? `<v>${value}</v>`
+            : value !== null && value !== undefined && value !== ''
+              ? `<v>${escapeXml(String(value))}</v>`
+              : '';
+        cells.push(`<c r="${ref}" s="${style}"><f>${escapeXml(formula).replace(/&quot;/g, '"')}</f>${cached}</c>`);
+        return;
+      }
       if (value === null || value === undefined || value === '') {
         if ('s' in cell && cell.s) {
-          cells.push(`<c r="${colLetter(c)}${r + 1}" s="${STYLE_INDEX[cell.s]}"/>`);
+          cells.push(`<c r="${ref}" s="${style}"/>`);
         }
         return;
       }
-      const style = STYLE_INDEX[('s' in cell && cell.s) || 'default'];
-      const ref = `${colLetter(c)}${r + 1}`;
       if (typeof value === 'number' && Number.isFinite(value)) {
         cells.push(`<c r="${ref}" s="${style}"><v>${value}</v></c>`);
       } else {
@@ -247,7 +263,7 @@ export function buildXlsx(sheets: SheetSpec[]): Buffer {
           safeNames
             .map((n, i) => `<sheet name="${escapeXml(n)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`)
             .join('') +
-          `</sheets></workbook>`
+          `</sheets><calcPr calcMode="auto" fullCalcOnLoad="1"/></workbook>`
       )
     },
     {

@@ -457,10 +457,35 @@ export async function apiListEmployees(): Promise<{
     monthlySalary?: number;
     uiTheme?: string;
     workProfile?: string;
+    payroll?: PayrollProfileDto;
   }>;
 }> {
   return request('/employees');
 }
+
+export type PayrollProfileDto = {
+  employeeCode: string;
+  designation: string;
+  department: string;
+  dateOfJoining: string;
+  dateOfBirth: string;
+  pan: string;
+  aadhaar: string;
+  uan: string;
+  esiNumber: string;
+  bankAccount: string;
+  ifsc: string;
+  basic: number;
+  hra: number;
+  conveyance: number;
+  specialAllowance: number;
+  pfApplicable: boolean;
+  esiApplicable: boolean;
+  tds: number;
+  advance: number;
+  bonus: number;
+  otherDeductions: number;
+};
 
 export async function apiCreateEmployee(payload: {
   name: string;
@@ -685,6 +710,16 @@ export async function apiSetEmployeeSalary(employeeId: string, monthlySalary: nu
   });
 }
 
+export async function apiSetEmployeePayroll(
+  employeeId: string,
+  payroll: PayrollProfileDto
+): Promise<{ ok: true; payroll: PayrollProfileDto; monthlySalary: number }> {
+  return request(`/employees/${encodeURIComponent(employeeId)}/payroll`, {
+    method: 'PUT',
+    body: JSON.stringify(payroll)
+  });
+}
+
 export async function apiDownloadAttendanceReport(month: string): Promise<void> {
   const res = await fetch(`${API}/attendance/report.xlsx?month=${encodeURIComponent(month)}`, {
     credentials: 'include'
@@ -704,6 +739,32 @@ export async function apiDownloadAttendanceReport(month: string): Promise<void> 
   const a = document.createElement('a');
   a.href = url;
   a.download = `attendance-salary-${month}.xlsx`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export async function apiDownloadSalarySlip(month: string, email: string): Promise<void> {
+  const res = await fetch(
+    `${API}/attendance/salary-slip.pdf?month=${encodeURIComponent(month)}&email=${encodeURIComponent(email)}`,
+    { credentials: 'include' }
+  );
+  if (!res.ok) {
+    let message = `Download failed (${res.status})`;
+    try {
+      const data = await res.json();
+      if (data?.error) message = data.error;
+    } catch {
+      /* not json */
+    }
+    throw new Error(message);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `salary-slip-${email}-${month}.pdf`;
   document.body.appendChild(a);
   a.click();
   a.remove();

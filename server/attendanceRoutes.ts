@@ -7,7 +7,6 @@ import { istDayBounds, istDayKey } from './istTime.ts';
 import { notifyUser } from './push.ts';
 import { buildXlsx, type CellValue, type SheetSpec } from './xlsx.ts';
 import {
-  DAY_STATUS_LABEL,
   MONTHLY_QUOTA,
   computeEmployeeMonth,
   currentIstMonth,
@@ -24,6 +23,8 @@ import {
   type PunchDay
 } from './attendanceCalc.ts';
 import { getPayPolicy } from './payPolicy.ts';
+import { grossSalary, readPayroll, sanitizePayroll } from './payrollProfile.ts';
+import { buildSalarySlipData, buildSalarySlipPdf } from './salarySlip.ts';
 
 const EMPLOYEE_TYPES: LeaveType[] = ['CL', 'SL', 'WFH'];
 const ADMIN_TYPES: LeaveType[] = ['CL', 'SL', 'LEAVE', 'WFH'];
@@ -129,7 +130,7 @@ async function loadMonthResults(month: string, onlyEmail?: string): Promise<Mont
     id: String(u.id || ''),
     email: String(u.email || '').toLowerCase(),
     name: String((u.profile as { name?: string } | undefined)?.name || u.email || ''),
-    monthlySalary: Number(u.monthlySalary) || 0,
+    monthlySalary: grossSalary(readPayroll(u as Record<string, unknown>), Number(u.monthlySalary) || 0),
     joinedDay: u.createdAt ? istDayKey(new Date(u.createdAt as Date)) : null
   }));
   if (employees.length === 0) return [];
@@ -311,197 +312,176 @@ function totalsOf(results: MonthResult[]) {
   };
 }
 
+function fullLeavesOf(r: MonthResult) {
+  return r.counts.cl + r.counts.sl + r.counts.adminLeave + r.counts.unpaidLeave + r.counts.absent;
+}
+
+function incidentName(r: MonthResult, results: MonthResult[]) {
+  const same = results.filter((other) => other.name === r.name).length;
+  return same > 1 ? `${r.name} (${r.email})` : r.name;
+}
+
+function reasonCategory(status: string) {
+  if (status === 'cl') return 'Casual Leave';
+  if (status === 'sl') return 'Sick Leave';
+  if (status === 'admin_leave') return 'Admin Leave';
+  if (status === 'unpaid_leave') return 'Unpaid Leave';
+  if (status === 'absent') return 'Absent';
+  if (status === 'half') return 'Late half-day cut';
+  if (status === 'late') return 'Late Arrival';
+  if (status === 'overtime') return 'Overtime';
+  if (status === 'extra') return 'Extra Day';
+  return status;
+}
+
 async function buildReport(month: string): Promise<Buffer> {
   const results = await loadMonthResults(month);
   const db = getDb();
-  const { first, last } = monthRange(month);
   const holidayDocs = await db.collection('holidays').find({}).toArray();
   const holidays = new Set(holidayDocs.map((h) => String(h.date)));
   const workingDays = workingDaysOfMonth(month, holidays).length;
-  const requests = await db
-    .collection('leave_requests')
-    .find({ fromDate: { $lte: last }, toDate: { $gte: first } })
-    .sort({ fromDate: 1 })
-    .toArray();
 
   const H = (s: string): CellValue => ({ v: s, s: 'header' });
   const money = (n: number): CellValue => ({ v: n, s: 'money' });
   const totals = totalsOf(results);
-  const sumCount = (fn: (r: MonthResult) => number) =>
-    Math.round(results.reduce((a, r) => a + fn(r), 0) * 100) / 100;
 
-  const summaryRows: CellValue[][] = [
-    [{ v: `Attendance & Salary Report - ${monthLabel(month)}`, s: 'title' }],
-    [`Generated (IST): ${fmtDateTime(new Date())}   |   Working days in month: ${workingDays}   |   Employees: ${results.length}`],
-    [],
-    [
-      H('Employee'),
-      H('Email'),
-      H('Monthly Salary'),
-      H('Working Days'),
-      H('Present'),
-      H('Work From Home'),
-      H('Casual Leave (CL)'),
-      H('Sick Leave (SL)'),
-      H('Admin Leave (Paid)'),
-      H('Unpaid Leave'),
-      H('Absent'),
-      H('Late days'),
-      H('Half Days'),
-      H('Site'),
-      H('External'),
-      H('Extra days'),
-      H('Incomplete'),
-      H('Paid Days'),
-      H('Deducted Days'),
-      H('Per-Day Salary'),
-      H('Deduction'),
-      H('Approved OT hours'),
-      H('OT pay'),
-      H('Extra-day pay'),
-      H('Allowances'),
-      H('Payable Salary')
-    ],
-    ...results.map((r): CellValue[] => [
-      r.name,
-      r.email,
-      money(r.monthlySalary),
-      r.workingDays,
-      r.counts.present,
-      r.counts.wfh,
-      r.counts.cl,
-      r.counts.sl,
-      r.counts.adminLeave,
-      r.counts.unpaidLeave,
-      r.counts.absent,
-      r.counts.lateDays,
-      r.counts.halfDay,
-      r.counts.site,
-      r.counts.external,
-      r.counts.extra,
-      r.counts.incomplete,
-      r.paidDays,
-      r.deductedDays,
-      money(r.perDaySalary),
-      money(r.deduction),
-      r.overtimeHours,
-      money(r.overtimePay),
-      money(r.extraDayPay),
-      money(r.allowances),
-      { v: r.payable, s: 'boldMoney' }
-    ]),
-    [
-      { v: 'TOTAL', s: 'bold' },
-      '',
-      { v: totals.salary, s: 'boldMoney' },
-      '',
-      { v: sumCount((r) => r.counts.present), s: 'boldNumber' },
-      { v: sumCount((r) => r.counts.wfh), s: 'boldNumber' },
-      { v: sumCount((r) => r.counts.cl), s: 'boldNumber' },
-      { v: sumCount((r) => r.counts.sl), s: 'boldNumber' },
-      { v: sumCount((r) => r.counts.adminLeave), s: 'boldNumber' },
-      { v: sumCount((r) => r.counts.unpaidLeave), s: 'boldNumber' },
-      { v: sumCount((r) => r.counts.absent), s: 'boldNumber' },
-      { v: sumCount((r) => r.counts.lateDays), s: 'boldNumber' },
-      { v: sumCount((r) => r.counts.halfDay), s: 'boldNumber' },
-      { v: sumCount((r) => r.counts.site), s: 'boldNumber' },
-      { v: sumCount((r) => r.counts.external), s: 'boldNumber' },
-      { v: sumCount((r) => r.counts.extra), s: 'boldNumber' },
-      { v: sumCount((r) => r.counts.incomplete), s: 'boldNumber' },
-      { v: sumCount((r) => r.paidDays), s: 'boldNumber' },
-      { v: sumCount((r) => r.deductedDays), s: 'boldNumber' },
-      '',
-      { v: totals.deduction, s: 'boldMoney' },
-      { v: sumCount((r) => r.overtimeHours), s: 'boldNumber' },
-      { v: totals.overtimePay, s: 'boldMoney' },
-      { v: totals.extraDayPay, s: 'boldMoney' },
-      { v: sumCount((r) => r.allowances), s: 'boldMoney' },
-      { v: totals.payable, s: 'boldMoney' }
-    ],
-    [],
-    [{ v: `Total amount to pay for ${monthLabel(month)}`, s: 'bold' }, '', { v: totals.payable, s: 'boldMoney' }]
+  const incidentRows: CellValue[][] = [
+    [H('Date'), H('Employee Name'), H('Status'), H('Reason Category'), H('Attendance Impact'), H('Original Remark')]
   ];
 
-  const dailyRows: CellValue[][] = [
-    [
-      H('Date'),
-      H('Day'),
-      H('Employee'),
-      H('Email'),
-      H('Status'),
-      H('First Login (IST)'),
-      H('Login Location'),
-      H('Office Enter'),
-      H('Office Leave'),
-      H('Logout'),
-      H('Hours'),
-      H('Potential OT'),
-      H('Approved OT'),
-      H('Note')
-    ]
-  ];
   for (const r of results) {
+    const name = incidentName(r, results);
+    const lateDays: string[] = [];
     for (const d of r.days) {
       if (d.status === 'not_joined') continue;
-      dailyRows.push([
-        d.date,
-        WEEKDAY_NAMES[weekdayOf(d.date)],
-        r.name,
-        r.email,
-        d.label,
-        fmtTime(d.loginAt),
-        d.loginLocation || '',
-        fmtTime(d.officeEnterAt),
-        fmtTime(d.officeLeaveAt),
-        fmtTime(d.logoutAt),
-        d.durationHours || 0,
-        d.potentialOtHours || 0,
-        d.approvedOtHours || 0,
-        d.note
-      ]);
+      if (d.status === 'cl' || d.status === 'sl' || d.status === 'admin_leave' || d.status === 'unpaid_leave' || d.status === 'absent') {
+        incidentRows.push([d.date, name, 'Full Leave', reasonCategory(d.status), 1, d.note || d.label]);
+      }
+      if (d.late) {
+        lateDays.push(d.date);
+        incidentRows.push([d.date, name, 'Late Arrival', 'Late Arrival', 0, d.note || d.label]);
+      }
+      if ((d.approvedOtHours || 0) > 0) {
+        incidentRows.push([
+          d.date,
+          name,
+          'Overtime',
+          'Overtime',
+          d.approvedOtHours || 0,
+          d.note || `Approved overtime ${d.approvedOtHours} hours`
+        ]);
+      }
+      if (d.status === 'extra') {
+        incidentRows.push([d.date, name, 'Extra Day', 'Extra Day', 1, d.note || d.label]);
+      }
+    }
+    for (let i = 0; i < r.counts.halfDay; i++) {
+      const date = lateDays[Math.min(lateDays.length - 1, (i + 1) * 3 - 1)] || `${month}-01`;
+      incidentRows.push([date, name, 'Half Day Leave', 'Late half-day cut', 0.5, 'Every 3 late arrivals deduct half a day']);
     }
   }
 
-  const typeLabel: Record<string, string> = {
-    CL: 'Casual Leave',
-    SL: 'Sick Leave',
-    LEAVE: 'Leave (admin)',
-    WFH: 'Work From Home'
-  };
-  const leaveRows: CellValue[][] = [
+  const firstDataRow = 5;
+  const lastDataRow = firstDataRow + Math.max(results.length, 1) - 1;
+  const summaryRows: CellValue[][] = [
+    [{ v: `Attendance & Leave Summary - ${monthLabel(month)}`, s: 'title' }],
+    [`Generated (IST): ${fmtDateTime(new Date())}   |   Working days in month: ${workingDays}   |   Employees: ${results.length}`],
+    [],
     [
-      H('Employee'),
-      H('Email'),
-      H('Type'),
-      H('From'),
-      H('To'),
-      H('Calendar Days'),
-      H('Status'),
-      H('Source'),
-      H('Reason'),
-      H('Decided By'),
-      H('Decided At (IST)'),
-      H('Note')
-    ],
-    ...requests.map((q): CellValue[] => [
-      String(q.name || ''),
-      String(q.email || ''),
-      typeLabel[String(q.type)] || String(q.type),
-      String(q.fromDate),
-      String(q.toDate),
-      expandRange(String(q.fromDate), String(q.toDate)).length,
-      String(q.status),
-      q.grantedByAdmin ? 'Granted by admin (paid)' : 'Employee request',
-      String(q.reason || ''),
-      String(q.decidedBy || ''),
-      fmtDateTime(q.decidedAt as Date | undefined),
-      String(q.decisionNote || '')
-    ])
+      H('Employee Name'),
+      H('Full Leaves'),
+      H('Half Days'),
+      H('Late Arrivals'),
+      H('Total Days Lost'),
+      H('Total Incidents'),
+      H('Overtime Hours'),
+      H('Overtime Pay'),
+      H('Extra Days'),
+      H('Extra-day Pay'),
+      H('Payable Salary')
+    ]
   ];
+
+  results.forEach((r, i) => {
+    const row = firstDataRow + i;
+    const name = incidentName(r, results);
+    const fullLeaves = fullLeavesOf(r);
+    const halfDays = r.counts.halfDay;
+    const lateArrivals = r.counts.lateDays;
+    summaryRows.push([
+      name,
+      {
+        f: `COUNTIFS(AttendanceLog!$B:$B,A${row},AttendanceLog!$C:$C,"Full Leave")`,
+        v: fullLeaves,
+        s: 'number'
+      },
+      {
+        f: `COUNTIFS(AttendanceLog!$B:$B,A${row},AttendanceLog!$C:$C,"Half Day Leave")`,
+        v: halfDays,
+        s: 'number'
+      },
+      {
+        f: `COUNTIFS(AttendanceLog!$B:$B,A${row},AttendanceLog!$C:$C,"Late Arrival")`,
+        v: lateArrivals,
+        s: 'number'
+      },
+      { f: `B${row}+(C${row}*0.5)`, v: fullLeaves + halfDays * 0.5, s: 'number' },
+      { f: `B${row}+C${row}+D${row}`, v: fullLeaves + halfDays + lateArrivals, s: 'number' },
+      {
+        f: `SUMIFS(AttendanceLog!$E:$E,AttendanceLog!$B:$B,A${row},AttendanceLog!$C:$C,"Overtime")`,
+        v: r.overtimeHours,
+        s: 'number'
+      },
+      money(r.overtimePay),
+      {
+        f: `COUNTIFS(AttendanceLog!$B:$B,A${row},AttendanceLog!$C:$C,"Extra Day")`,
+        v: r.counts.extra,
+        s: 'number'
+      },
+      money(r.extraDayPay),
+      { v: r.payable, s: 'boldMoney' }
+    ]);
+  });
+
+  if (results.length === 0) {
+    summaryRows.push(['', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  }
+
+  const totalRow = lastDataRow + 1;
+  summaryRows.push([
+    { v: 'TOTAL', s: 'bold' },
+    { f: `SUM(B${firstDataRow}:B${lastDataRow})`, v: results.reduce((a, r) => a + fullLeavesOf(r), 0), s: 'boldNumber' },
+    { f: `SUM(C${firstDataRow}:C${lastDataRow})`, v: results.reduce((a, r) => a + r.counts.halfDay, 0), s: 'boldNumber' },
+    { f: `SUM(D${firstDataRow}:D${lastDataRow})`, v: results.reduce((a, r) => a + r.counts.lateDays, 0), s: 'boldNumber' },
+    {
+      f: `SUM(E${firstDataRow}:E${lastDataRow})`,
+      v: results.reduce((a, r) => a + fullLeavesOf(r) + r.counts.halfDay * 0.5, 0),
+      s: 'boldNumber'
+    },
+    {
+      f: `SUM(F${firstDataRow}:F${lastDataRow})`,
+      v: results.reduce((a, r) => a + fullLeavesOf(r) + r.counts.halfDay + r.counts.lateDays, 0),
+      s: 'boldNumber'
+    },
+    { f: `SUM(G${firstDataRow}:G${lastDataRow})`, v: results.reduce((a, r) => a + r.overtimeHours, 0), s: 'boldNumber' },
+    { v: totals.overtimePay, s: 'boldMoney' },
+    { f: `SUM(I${firstDataRow}:I${lastDataRow})`, v: results.reduce((a, r) => a + r.counts.extra, 0), s: 'boldNumber' },
+    { v: totals.extraDayPay, s: 'boldMoney' },
+    { v: totals.payable, s: 'boldMoney' }
+  ]);
+  summaryRows.push([]);
+  summaryRows.push([
+    { v: `Total amount to pay for ${monthLabel(month)}`, s: 'bold' },
+    '',
+    { v: totals.payable, s: 'boldMoney' }
+  ]);
 
   const rules: CellValue[][] = [
     [{ v: 'How this report is calculated', s: 'title' }],
     [],
+    ['AttendanceLog lists Full Leave, Half Day Leave, Late Arrival, Overtime, and Extra Day rows.'],
+    ['Summary Full Leaves, Half Days, Late Arrivals, Overtime Hours, and Extra Days are COUNTIFS / SUMIFS formulas against AttendanceLog.'],
+    ['Total Days Lost = Full Leaves + Half Days * 0.5. Total Incidents = Full Leaves + Half Days + Late Arrivals.'],
     ['Working days = Monday-Saturday minus company holidays (Sundays are weekly off).'],
     ['Per-day salary = Monthly salary / working days in the month.'],
     [`Leave quota per employee per month: ${MONTHLY_QUOTA.CL} Casual Leave (CL) + ${MONTHLY_QUOTA.SL} Sick Leave (SL).`],
@@ -510,7 +490,7 @@ async function buildReport(month: string): Promise<Buffer> {
     ['First entry at or after 10:15 AM IST is late. Every 3 late days in the month deduct 0.5 day salary. Late days may be consecutive or not.'],
     ['No login on a working day and no approved leave / WFH = absent (1 day deducted).'],
     ['Approved Work From Home counts as a fully paid present day.'],
-    ['Payable salary = Monthly salary - attendance deductions + approved overtime + approved extra-day pay + allowances - extra deductions.'],
+    ['Payable salary is calculated on the server from salary, attendance deductions, overtime, extra-day pay, allowances, and extra deductions.'],
     ['Incomplete days (entry without exit) are unpaid until exit is marked or an admin corrects the record.'],
     ['Days without a punch fall back to the earlier first-login attendance record.'],
     ['Days before an employee account was created are not deducted.']
@@ -518,26 +498,19 @@ async function buildReport(month: string): Promise<Buffer> {
 
   const sheets: SheetSpec[] = [
     {
+      name: 'AttendanceLog',
+      rows: incidentRows,
+      colWidths: [12, 28, 16, 20, 18, 56],
+      freezeRows: 1
+    },
+    {
       name: 'Summary',
       rows: summaryRows,
-      colWidths: [24, 30, 15, 13, 10, 15, 17, 15, 18, 13, 10, 11, 11, 14, 15, 14, 16],
+      colWidths: [28, 13, 12, 14, 16, 15, 15, 14, 12, 14, 16],
       freezeRows: 4
     },
-    {
-      name: 'Daily Detail',
-      rows: dailyRows,
-      colWidths: [12, 7, 24, 30, 30, 16, 48, 14, 14, 12, 40],
-      freezeRows: 1
-    },
-    {
-      name: 'Leave Requests',
-      rows: leaveRows,
-      colWidths: [24, 30, 18, 12, 12, 14, 12, 24, 40, 24, 22, 30],
-      freezeRows: 1
-    },
-    { name: 'Rules', rows: rules, colWidths: [110] }
+    { name: 'Rules', rows: rules, colWidths: [120] }
   ];
-  void DAY_STATUS_LABEL;
   return buildXlsx(sheets);
 }
 
@@ -567,6 +540,26 @@ export function registerAttendanceRoutes(router: Router) {
         return;
       }
       res.json({ ok: true, monthlySalary: salary });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err) });
+    }
+  });
+
+  router.put('/employees/:id/payroll', requireAuth, requireAdmin, async (req: AuthedRequest, res: Response) => {
+    try {
+      const payroll = sanitizePayroll((req.body || {}) as Record<string, unknown>);
+      const db = getDb();
+      const user = await db.collection('users').findOne({ id: req.params.id, role: 'employee' });
+      if (!user) {
+        res.status(404).json({ ok: false, error: 'Employee not found.' });
+        return;
+      }
+      const monthlySalary = grossSalary(payroll, Number(user.monthlySalary) || 0);
+      await db.collection('users').updateOne(
+        { id: req.params.id, role: 'employee' },
+        { $set: { payroll, monthlySalary } }
+      );
+      res.json({ ok: true, payroll, monthlySalary });
     } catch (err) {
       res.status(500).json({ ok: false, error: String(err) });
     }
@@ -835,52 +828,33 @@ export function registerAttendanceRoutes(router: Router) {
       const month = isValidMonth(rawMonth) ? rawMonth : currentIstMonth();
       const results = await loadMonthResults(month);
       const header = [
-        'Employee',
-        'Email',
-        'Salary',
-        'Working days',
-        'Present',
-        'WFH',
-        'Site',
-        'External',
-        'Extra days',
-        'Incomplete',
-        'CL',
-        'SL',
-        'Absent',
-        'Late days',
-        'Half days',
-        'Deduction',
-        'OT hours',
-        'OT pay',
-        'Extra-day pay',
-        'Allowances',
-        'Payable'
+        'Employee Name',
+        'Full Leaves',
+        'Half Days',
+        'Late Arrivals',
+        'Total Days Lost',
+        'Total Incidents',
+        'Overtime Hours',
+        'Overtime Pay',
+        'Extra Days',
+        'Extra-day Pay',
+        'Payable Salary'
       ];
       const lines = [header.join(',')];
       for (const r of results) {
+        const fullLeaves = fullLeavesOf(r);
         lines.push(
           [
             csv(r.name),
-            csv(r.email),
-            r.monthlySalary,
-            r.workingDays,
-            r.counts.present,
-            r.counts.wfh,
-            r.counts.site,
-            r.counts.external,
-            r.counts.extra,
-            r.counts.incomplete,
-            r.counts.cl,
-            r.counts.sl,
-            r.counts.absent,
-            r.counts.lateDays,
+            fullLeaves,
             r.counts.halfDay,
-            r.deduction,
+            r.counts.lateDays,
+            fullLeaves + r.counts.halfDay * 0.5,
+            fullLeaves + r.counts.halfDay + r.counts.lateDays,
             r.overtimeHours,
             r.overtimePay,
+            r.counts.extra,
             r.extraDayPay,
-            r.allowances,
             r.payable
           ].join(',')
         );
@@ -914,6 +888,43 @@ export function registerAttendanceRoutes(router: Router) {
       const file = await buildReport(month);
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       res.setHeader('Content-Disposition', `attachment; filename="attendance-salary-${month}.xlsx"`);
+      res.setHeader('Content-Length', String(file.length));
+      res.end(file);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: String(err) });
+    }
+  });
+
+  router.get('/attendance/salary-slip.pdf', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const session = req.session!;
+      const rawMonth = String(req.query.month || '');
+      const month = isValidMonth(rawMonth) ? rawMonth : currentIstMonth();
+      const requested = String(req.query.email || '').toLowerCase();
+      const email = session.role === 'admin' ? requested : session.email.toLowerCase();
+      if (!email) {
+        res.status(400).json({ ok: false, error: 'Choose an employee.' });
+        return;
+      }
+      if (session.role !== 'admin' && requested && requested !== email) {
+        res.status(403).json({ ok: false, error: 'You can only download your own salary slip.' });
+        return;
+      }
+      const user = await getDb().collection('users').findOne({ email, role: 'employee' }, { projection: { password: 0 } });
+      if (!user) {
+        res.status(404).json({ ok: false, error: 'Employee not found.' });
+        return;
+      }
+      const results = await loadMonthResults(month, email);
+      const result = results[0];
+      if (!result) {
+        res.status(404).json({ ok: false, error: 'No attendance record for this employee.' });
+        return;
+      }
+      const file = buildSalarySlipPdf(buildSalarySlipData(month, result, user as Record<string, unknown>));
+      const safeName = result.name.replace(/[^\w.-]+/g, '_');
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="salary-slip-${safeName}-${month}.pdf"`);
       res.setHeader('Content-Length', String(file.length));
       res.end(file);
     } catch (err) {

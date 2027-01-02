@@ -9,6 +9,7 @@ import {
   apiCreateEmployee,
   apiDeleteEmployee,
   apiSetEmployeeSalary,
+  apiSetEmployeePayroll,
   apiListScheduleExceptions,
   apiCreateScheduleException,
   apiDeleteScheduleException,
@@ -27,7 +28,8 @@ import {
   apiUpdatePreferences,
   apiSetEmployeeTheme,
   type ScheduleExceptionDto,
-  type ReminderDto
+  type ReminderDto,
+  type PayrollProfileDto
 } from '../api/client';
 import { PageHeader, Panel } from '../components/ui/Panel';
 import { Input } from '../components/ui/Input';
@@ -45,6 +47,32 @@ import {
   type WorkProfileId
 } from '../theme/packs';
 
+function emptyPayroll(src?: Partial<PayrollProfileDto>, monthlySalary?: number): PayrollProfileDto {
+  return {
+    employeeCode: src?.employeeCode || '',
+    designation: src?.designation || '',
+    department: src?.department || '',
+    dateOfJoining: src?.dateOfJoining || '',
+    dateOfBirth: src?.dateOfBirth || '',
+    pan: src?.pan || '',
+    aadhaar: src?.aadhaar || '',
+    uan: src?.uan || '',
+    esiNumber: src?.esiNumber || '',
+    bankAccount: src?.bankAccount || '',
+    ifsc: src?.ifsc || '',
+    basic: Number(src?.basic) || Number(monthlySalary) || 0,
+    hra: Number(src?.hra) || 0,
+    conveyance: Number(src?.conveyance) || 0,
+    specialAllowance: Number(src?.specialAllowance) || 0,
+    pfApplicable: src?.pfApplicable !== false,
+    esiApplicable: src?.esiApplicable !== false,
+    tds: Number(src?.tds) || 0,
+    advance: Number(src?.advance) || 0,
+    bonus: Number(src?.bonus) || 0,
+    otherDeductions: Number(src?.otherDeductions) || 0
+  };
+}
+
 export default function SettingsPage() {
   const { session, applySession } = useAuth();
   const { reload, holidays } = useData();
@@ -60,10 +88,13 @@ export default function SettingsPage() {
       monthlySalary?: number;
       uiTheme?: string;
       workProfile?: string;
+      payroll?: Partial<PayrollProfileDto>;
     }>
   >([]);
   const [newSalary, setNewSalary] = useState('');
   const [salaryDrafts, setSalaryDrafts] = useState<Record<string, string>>({});
+  const [payrollOpen, setPayrollOpen] = useState<string | null>(null);
+  const [payrollDrafts, setPayrollDrafts] = useState<Record<string, PayrollProfileDto>>({});
   const [exceptions, setExceptions] = useState<ScheduleExceptionDto[]>([]);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -160,7 +191,7 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="max-w-2xl space-y-8">
+    <div className="max-w-4xl space-y-8">
       <PageHeader title="Settings" subtitle="Account and team" />
       <Panel>
         <h2 className="text-sm font-semibold mb-3">Profile</h2>
@@ -665,6 +696,19 @@ export default function SettingsPage() {
                     </Button>
                     <Button
                       variant="ghost"
+                      className="text-xs"
+                      onClick={() => {
+                        setPayrollOpen((cur) => (cur === emp.id ? null : emp.id));
+                        setPayrollDrafts((d) => ({
+                          ...d,
+                          [emp.id]: d[emp.id] || emptyPayroll(emp.payroll, emp.monthlySalary)
+                        }));
+                      }}
+                    >
+                      Payroll
+                    </Button>
+                    <Button
+                      variant="ghost"
                       className="text-danger text-xs"
                       onClick={async () => {
                         await apiDeleteEmployee(emp.id);
@@ -675,6 +719,107 @@ export default function SettingsPage() {
                       Remove
                     </Button>
                   </span>
+                  {payrollOpen === emp.id && payrollDrafts[emp.id] && (
+                    <div className="w-full grid sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-2">
+                      {(
+                        [
+                          ['employeeCode', 'Employee code'],
+                          ['designation', 'Designation'],
+                          ['department', 'Department'],
+                          ['dateOfJoining', 'Date of joining', 'date'],
+                          ['dateOfBirth', 'Date of birth', 'date'],
+                          ['pan', 'PAN'],
+                          ['aadhaar', 'Aadhaar'],
+                          ['uan', 'UAN'],
+                          ['esiNumber', 'ESI number'],
+                          ['bankAccount', 'Bank account'],
+                          ['ifsc', 'IFSC']
+                        ] as Array<[keyof PayrollProfileDto, string, string?]>
+                      ).map(([key, label, type]) => (
+                        <Input
+                          key={key}
+                          label={label}
+                          type={type || 'text'}
+                          value={String(payrollDrafts[emp.id][key] ?? '')}
+                          onChange={(e) =>
+                            setPayrollDrafts((d) => ({
+                              ...d,
+                              [emp.id]: { ...d[emp.id], [key]: e.target.value }
+                            }))
+                          }
+                        />
+                      ))}
+                      {(
+                        [
+                          ['basic', 'Basic'],
+                          ['hra', 'HRA'],
+                          ['conveyance', 'Conveyance'],
+                          ['specialAllowance', 'Special allowance'],
+                          ['tds', 'TDS'],
+                          ['advance', 'Advance / loan'],
+                          ['bonus', 'Bonus'],
+                          ['otherDeductions', 'Other deductions']
+                        ] as Array<[keyof PayrollProfileDto, string]>
+                      ).map(([key, label]) => (
+                        <Input
+                          key={key}
+                          label={label}
+                          type="number"
+                          min={0}
+                          value={String(payrollDrafts[emp.id][key] ?? 0)}
+                          onChange={(e) =>
+                            setPayrollDrafts((d) => ({
+                              ...d,
+                              [emp.id]: { ...d[emp.id], [key]: Number(e.target.value) || 0 }
+                            }))
+                          }
+                        />
+                      ))}
+                      <label className="flex items-center gap-2 text-xs font-semibold text-ink-muted mt-5">
+                        <input
+                          type="checkbox"
+                          checked={payrollDrafts[emp.id].pfApplicable}
+                          onChange={(e) =>
+                            setPayrollDrafts((d) => ({
+                              ...d,
+                              [emp.id]: { ...d[emp.id], pfApplicable: e.target.checked }
+                            }))
+                          }
+                        />
+                        PF applicable (12% of Basic)
+                      </label>
+                      <label className="flex items-center gap-2 text-xs font-semibold text-ink-muted mt-5">
+                        <input
+                          type="checkbox"
+                          checked={payrollDrafts[emp.id].esiApplicable}
+                          onChange={(e) =>
+                            setPayrollDrafts((d) => ({
+                              ...d,
+                              [emp.id]: { ...d[emp.id], esiApplicable: e.target.checked }
+                            }))
+                          }
+                        />
+                        ESI applicable (0.75% of Basic)
+                      </label>
+                      <div className="sm:col-span-2 lg:col-span-3">
+                        <Button
+                          className="text-xs"
+                          onClick={async () => {
+                            try {
+                              await apiSetEmployeePayroll(emp.id, payrollDrafts[emp.id]);
+                              toast('Payroll saved', 'success');
+                              setPayrollOpen(null);
+                              load();
+                            } catch (err) {
+                              toast(err instanceof Error ? err.message : 'Could not save payroll', 'error');
+                            }
+                          }}
+                        >
+                          Save payroll
+                        </Button>
+                      </div>
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>

@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   apiDownloadAttendanceCsv,
   apiDownloadAttendanceReport,
+  apiDownloadSalarySlip,
   apiGetAttendanceSummary,
   type MonthResultDto
 } from '../../api/client';
@@ -36,6 +37,18 @@ function clock(value: string | null) {
   }).format(new Date(value));
 }
 
+function fullLeaves(r: MonthResultDto) {
+  return r.counts.cl + r.counts.sl + r.counts.adminLeave + r.counts.unpaidLeave + r.counts.absent;
+}
+
+function daysLost(r: MonthResultDto) {
+  return fullLeaves(r) + r.counts.halfDay * 0.5;
+}
+
+function incidents(r: MonthResultDto) {
+  return fullLeaves(r) + r.counts.halfDay + (r.counts.lateDays || 0);
+}
+
 export function MonthlySummary() {
   const { toast } = useToast();
   const currentMonth = useMemo(
@@ -47,6 +60,7 @@ export function MonthlySummary() {
   const [totals, setTotals] = useState<{ salary: number; deduction: number; payable: number } | null>(null);
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
+  const [slipEmail, setSlipEmail] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
@@ -78,6 +92,17 @@ export function MonthlySummary() {
       toast(err instanceof Error ? err.message : 'Download failed', 'error');
     } finally {
       setDownloading(false);
+    }
+  };
+
+  const downloadSlip = async (email: string) => {
+    setSlipEmail(email);
+    try {
+      await apiDownloadSalarySlip(month, email);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Salary slip download failed', 'error');
+    } finally {
+      setSlipEmail(null);
     }
   };
 
@@ -177,24 +202,21 @@ export function MonthlySummary() {
           <p className="p-4 text-sm text-ink-muted">No employees match this filter.</p>
         ) : (
           <div className="w-full overflow-x-auto">
-            <table className="w-full text-sm min-w-[1100px]">
+            <table className="w-full text-sm min-w-[1180px]">
               <thead>
                 <tr className="text-left text-[11px] uppercase tracking-wide text-ink-muted">
-                  <th className="p-3">Employee</th>
-                  <th className="p-3 text-right">Salary</th>
-                  <th className="p-3 text-right">Present</th>
-                  <th className="p-3 text-right">WFH</th>
-                  <th className="p-3 text-right">Site</th>
-                  <th className="p-3 text-right">External</th>
-                  <th className="p-3 text-right">Extra</th>
-                  <th className="p-3 text-right">Incomplete</th>
-                  <th className="p-3 text-right">Absent</th>
-                  <th className="p-3 text-right">Late</th>
-                  <th className="p-3 text-right">Half</th>
-                  <th className="p-3 text-right">OT pay</th>
-                  <th className="p-3 text-right">Extra pay</th>
-                  <th className="p-3 text-right">Deduction</th>
-                  <th className="p-3 text-right">Payable</th>
+                  <th className="p-3">Employee name</th>
+                  <th className="p-3 text-right">Full leaves</th>
+                  <th className="p-3 text-right">Half days</th>
+                  <th className="p-3 text-right">Late arrivals</th>
+                  <th className="p-3 text-right">Total days lost</th>
+                  <th className="p-3 text-right">Total incidents</th>
+                  <th className="p-3 text-right">Overtime hours</th>
+                  <th className="p-3 text-right">Overtime pay</th>
+                  <th className="p-3 text-right">Extra days</th>
+                  <th className="p-3 text-right">Extra-day pay</th>
+                  <th className="p-3 text-right">Payable salary</th>
+                  <th className="p-3">Salary slip</th>
                 </tr>
               </thead>
               <tbody>
@@ -208,24 +230,33 @@ export function MonthlySummary() {
                         {r.name}
                         <span className="block text-[11px] text-ink-muted font-normal">{r.email}</span>
                       </td>
-                      <td className="p-3 text-right tabular-nums">{money(r.monthlySalary)}</td>
-                      <td className="p-3 text-right tabular-nums">{r.counts.present}</td>
-                      <td className="p-3 text-right tabular-nums">{r.counts.wfh}</td>
-                      <td className="p-3 text-right tabular-nums">{r.counts.site || 0}</td>
-                      <td className="p-3 text-right tabular-nums">{r.counts.external || 0}</td>
-                      <td className="p-3 text-right tabular-nums">{r.counts.extra || 0}</td>
-                      <td className="p-3 text-right tabular-nums text-warning">{r.counts.incomplete || 0}</td>
-                      <td className="p-3 text-right tabular-nums text-danger">{r.counts.absent}</td>
-                      <td className="p-3 text-right tabular-nums text-warning">{r.counts.lateDays || 0}</td>
+                      <td className="p-3 text-right tabular-nums">{fullLeaves(r)}</td>
                       <td className="p-3 text-right tabular-nums text-warning">{r.counts.halfDay}</td>
+                      <td className="p-3 text-right tabular-nums text-warning">{r.counts.lateDays || 0}</td>
+                      <td className="p-3 text-right tabular-nums">{daysLost(r)}</td>
+                      <td className="p-3 text-right tabular-nums">{incidents(r)}</td>
+                      <td className="p-3 text-right tabular-nums">{(r.overtimeHours || 0).toFixed(2)}</td>
                       <td className="p-3 text-right tabular-nums">{money(r.overtimePay || 0)}</td>
+                      <td className="p-3 text-right tabular-nums">{r.counts.extra || 0}</td>
                       <td className="p-3 text-right tabular-nums">{money(r.extraDayPay || 0)}</td>
-                      <td className="p-3 text-right tabular-nums text-danger">{money(r.deduction)}</td>
                       <td className="p-3 text-right tabular-nums font-semibold">{money(r.payable)}</td>
+                      <td className="p-3">
+                        <Button
+                          variant="secondary"
+                          className="text-xs"
+                          loading={slipEmail === r.email}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            downloadSlip(r.email);
+                          }}
+                        >
+                          Salary slip
+                        </Button>
+                      </td>
                     </tr>
                     {open === r.email && (
                       <tr className="bg-surface-sunken">
-                        <td colSpan={15} className="p-3">
+                        <td colSpan={12} className="p-3">
                           <p className="text-xs text-ink-muted mb-2">
                             Per-day salary {money(r.perDaySalary)} · Paid days {r.paidDays} · Deducted days {r.deductedDays} ·
                             Hours {(r.workingHours || 0).toFixed(2)} · Potential OT {(r.potentialOtHours || 0).toFixed(2)} ·
